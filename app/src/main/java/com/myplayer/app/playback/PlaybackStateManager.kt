@@ -35,6 +35,9 @@ class PlaybackStateManager @Inject constructor() {
     private val _playbackMachineState = MutableStateFlow(PlaybackMachineState.IDLE)
     val playbackMachineState: StateFlow<PlaybackMachineState> = _playbackMachineState.asStateFlow()
 
+    private val _isBuffering = MutableStateFlow(false)
+    val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
+
     private val _currentPosition = MutableStateFlow(0L)
     val currentPosition: StateFlow<Long> = _currentPosition.asStateFlow()
 
@@ -49,6 +52,22 @@ class PlaybackStateManager @Inject constructor() {
 
     fun updateMachineState(state: PlaybackMachineState) {
         _playbackMachineState.value = state
+        _isBuffering.value = state == PlaybackMachineState.RESOLVING ||
+            state == PlaybackMachineState.PREPARING ||
+            state == PlaybackMachineState.BUFFERING ||
+            state == PlaybackMachineState.RECOVERING
+    }
+
+    fun clearBuffering() {
+        _isBuffering.value = false
+        val cur = _playbackMachineState.value
+        if (cur == PlaybackMachineState.RESOLVING ||
+            cur == PlaybackMachineState.PREPARING ||
+            cur == PlaybackMachineState.BUFFERING ||
+            cur == PlaybackMachineState.RECOVERING
+        ) {
+            _playbackMachineState.value = if (_isPlaying.value) PlaybackMachineState.PLAYING else PlaybackMachineState.READY
+        }
     }
 
     fun updateCurrentSong(song: SongEntity?) {
@@ -69,6 +88,7 @@ class PlaybackStateManager @Inject constructor() {
         _isPlaying.value = playing
         if (playing) {
             _playbackMachineState.value = PlaybackMachineState.PLAYING
+            _isBuffering.value = false
         } else if (_playbackMachineState.value == PlaybackMachineState.PLAYING) {
             _playbackMachineState.value = PlaybackMachineState.READY
         }

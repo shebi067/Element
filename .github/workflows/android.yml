@@ -1,10 +1,20 @@
-name: Android CI
+name: Android CI & Release
 
 on:
   push:
     branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v7.0) to publish an OTA update"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -32,8 +42,24 @@ jobs:
         KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       run: ./gradlew assembleRelease --no-daemon
 
-    - name: Upload Release APK
+    - name: Prepare Element.apk
+      run: |
+        APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+        if [ -n "$APK" ] && [ "$APK" != "app/build/outputs/apk/release/Element.apk" ]; then
+          cp "$APK" app/build/outputs/apk/release/Element.apk
+        fi
+
+    - name: Upload Release APK Artifact
       uses: actions/upload-artifact@v4
       with:
         name: Element-Release
-        path: app/build/outputs/apk/release/*.apk
+        path: app/build/outputs/apk/release/Element.apk
+
+    - name: Publish GitHub Release
+      if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
+        name: Element ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
+        files: app/build/outputs/apk/release/Element.apk
+        generate_release_notes: true

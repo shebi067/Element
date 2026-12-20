@@ -92,26 +92,6 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
     val displayArtist = currentSong?.artist ?: currentOnlineSong?.artist
     val displayArt = currentSong?.albumArt ?: currentOnlineSong?.thumbnailUrl
 
-    // Firebase Remote Notifications auto-polling & runtime permission request
-    LaunchedEffect(Unit) {
-        com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.requestNotificationPermissionIfNeeded(context as? android.app.Activity)
-        com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.startAutoPolling(context)
-    }
-
-    // Funny mood / vibe-check streak tracker
-    LaunchedEffect(displayTitle, displayArtist, isPlaying) {
-        val title = displayTitle ?: ""
-        val artist = displayArtist ?: ""
-        val album = currentSong?.album ?: ""
-        if (isPlaying && title.isNotBlank()) {
-            viewModel.currentPosition.collect {
-                com.myplayer.app.ui.myplayer.MyPlayerVibeCheckManager.onPlaybackTick(title, artist, album, isPlaying)
-            }
-        } else {
-            com.myplayer.app.ui.myplayer.MyPlayerVibeCheckManager.onPlaybackTick(title, artist, album, isPlaying)
-        }
-    }
-
     val isOnNowPlaying = currentRoute == Screen.NowPlaying.route
 
     // Routes where the nav bar should be hidden
@@ -191,35 +171,6 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
                 onBack = { showStylePicker = false }
             )
         }
-    }
-
-    // Remote push notification handling & deep redirect to settings
-    LaunchedEffect(com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.pendingNavigateToSettings) {
-        if (com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.pendingNavigateToSettings) {
-            com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.pendingNavigateToSettings = false
-            navigateToBottomTab(Screen.Settings.route)
-        }
-    }
-
-    com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.activeRemotePopup?.let { remoteNotif ->
-        com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationPopupDialog(
-            notification = remoteNotif,
-            onDismiss = {
-                com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.dismissActivePopup()
-            },
-            onNavigateToSettings = {
-                com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.dismissActivePopup()
-                navigateToBottomTab(Screen.Settings.route)
-            }
-        )
-    }
-
-    com.myplayer.app.ui.myplayer.MyPlayerVibeCheckManager.activePopup?.let { event ->
-        com.myplayer.app.ui.myplayer.MyPlayerVibeCheckPopupDialog(
-            event = event,
-            onDismiss = { com.myplayer.app.ui.myplayer.MyPlayerVibeCheckManager.dismissPopup() },
-            onSwitchVibeClick = { viewModel.skipToNext() }
-        )
     }
 
     // Content draws behind the transparent miniplayer + navbar; screens get the bar height as list padding.
@@ -435,8 +386,10 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
                 val currentAudioQuality by viewModel.currentAudioQuality.collectAsStateWithLifecycle()
                 val positionState = viewModel.currentPosition.collectAsStateWithLifecycle()
                 val queue by viewModel.playbackQueue.collectAsStateWithLifecycle()
+                val isBuffering by viewModel.isBuffering.collectAsStateWithLifecycle()
                 NowPlayingScreen(
                     myplayerState = myplayerState,
+                    isBuffering = isBuffering,
                     canDownload = canDownload,
                     isDownloaded = isDownloaded,
                     isDownloading = isDownloading,
@@ -490,7 +443,6 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
                     onNavigateToPlayerStyles = { showStylePicker = true },
                     onNavigateToMyPlayerAppearance = { navController.navigate(Screen.MyPlayerAppearance.route) { launchSingleTop = true } },
                     onNavigateToMyPlayerAudioLab = { navController.navigate(Screen.MyPlayerAudioLab.route) { launchSingleTop = true } },
-                    onNavigateToRemoteNotifications = { navController.navigate(Screen.RemoteNotifications.route) { launchSingleTop = true } },
                     bottomPadding = barHeight
                 )
             }
@@ -533,12 +485,6 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
                     featureManagers = settingsVm.audioFeatureManagers,
                     onBack = { navController.popBackStack() },
                     myplayerState = myplayerState
-                )
-            }
-            composable(Screen.RemoteNotifications.route) {
-                com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationsCenterScreen(
-                    myplayerState = myplayerState,
-                    onBack = { navController.popBackStack() }
                 )
             }
         }

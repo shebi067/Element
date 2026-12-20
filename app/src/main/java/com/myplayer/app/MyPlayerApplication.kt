@@ -39,8 +39,8 @@ class MyPlayerApplication : Application(), Configuration.Provider, ImageLoaderFa
         // Observe securityManager.securityStatus from MainActivity for results.
         securityManager.initialize()
 
-        // Cancel any previously scheduled periodic update checks (standalone build)
-        WorkManager.getInstance(this).cancelUniqueWork(com.myplayer.app.data.update.UpdateCheckWorker.WORK_NAME)
+        // Schedule periodic background update checks every 6 hours from shebi067/Element
+        UpdateCheckScheduler.schedulePeriodicCheck(this)
 
         // Revive an interrupted sequential redownload queue (from a backup restore).
         RedownloadQueueWorker.resumeIfPending(this)

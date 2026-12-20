@@ -38,6 +38,7 @@ class MainViewModel @Inject constructor(
     val currentSong = musicController.currentSong
     val currentOnlineSong = musicController.currentOnlineSong
     val isPlaying = musicController.isPlaying
+    val isBuffering = musicController.isBuffering
     val currentPosition = musicController.currentPosition
     val currentDuration = musicController.currentDuration
     val sleepTimerRemainingSeconds = musicController.sleepTimerRemainingSeconds

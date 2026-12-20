@@ -111,7 +111,7 @@ class InAppUpdateManager @Inject constructor(
 
     fun getUpdatesDir(): File {
         val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.cacheDir
-        return File(base, "myplayer_updates").apply {
+        return File(base, "element_updates").apply {
             if (!exists()) mkdirs()
         }
     }
@@ -119,7 +119,7 @@ class InAppUpdateManager @Inject constructor(
     fun apkFileFor(update: UpdateInfo): File {
         val safeVer = update.tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val rawName = update.apkName?.takeIf { it.endsWith(".apk", ignoreCase = true) }
-            ?: "MyPlayer-$safeVer.apk"
+            ?: "Element-$safeVer.apk"
         return File(getUpdatesDir(), rawName)
     }
 
@@ -257,7 +257,7 @@ class InAppUpdateManager @Inject constructor(
 
                 val request = Request.Builder()
                     .url(downloadUrl)
-                    .header("User-Agent", "MyPlayer-InAppUpdater")
+                    .header("User-Agent", "Element-InAppUpdater")
                     .build()
 
                 okHttpClient.newCall(request).execute().use { response ->

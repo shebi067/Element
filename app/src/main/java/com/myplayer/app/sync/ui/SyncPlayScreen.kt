@@ -264,7 +264,7 @@ private fun OnlineListenTogetherSection(
                         value = usernameInput,
                         onValueChange = { usernameInput = it },
                         label = { Text("Your Display Name") },
-                        placeholder = { Text("e.g. Aashutosh") },
+                        placeholder = { Text("e.g. Shahbaz") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)

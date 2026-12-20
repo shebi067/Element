@@ -63,6 +63,7 @@ fun TabletPlayerScreen(
     durationMs: Long,
     positionMs: Long,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
     isFavorite: Boolean,
     isShuffleOn: Boolean,
     repeatMode: Int,
@@ -437,12 +438,20 @@ fun TabletPlayerScreen(
                     shadowElevation = 8.dp
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color.Black,
-                            modifier = Modifier.size(36.dp)
-                        )
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(30.dp),
+                                color = Color.Black,
+                                strokeWidth = 2.8.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = Color.Black,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
                     }
                 }
 

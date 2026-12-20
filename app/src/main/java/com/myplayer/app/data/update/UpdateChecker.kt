@@ -50,10 +50,10 @@ class UpdateChecker @Inject constructor(
     companion object {
         private const val TAG = "UpdateChecker"
 
-        const val GITHUB_OWNER = ""
-        const val GITHUB_REPO = ""
+        const val GITHUB_OWNER = "shebi067"
+        const val GITHUB_REPO = "Element"
 
-        const val UPDATE_WEBSITE_URL = ""
+        const val UPDATE_WEBSITE_URL = "https://github.com/shebi067/Element/releases"
 
         private const val LATEST_RELEASE_URL =
             "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
@@ -113,11 +113,6 @@ class UpdateChecker @Inject constructor(
      * and `/releases/latest` fallback.
      */
     suspend fun checkForUpdate(forceCheckBeta: Boolean = includeBetaReleases): UpdateInfo? = withContext(Dispatchers.IO) {
-        return@withContext null
-    }
-
-    @Suppress("unused")
-    private suspend fun checkForUpdateLegacyUnused(forceCheckBeta: Boolean = includeBetaReleases): UpdateInfo? = withContext(Dispatchers.IO) {
         if (!isOnline()) {
             throw NoInternetException("No internet connection detected. Please turn off Airplane Mode or connect to Wi-Fi/mobile data.")
         }
@@ -125,7 +120,7 @@ class UpdateChecker @Inject constructor(
         val listRequest = Request.Builder()
             .url(ALL_RELEASES_URL)
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "MyPlayer-UpdateChecker")
+            .header("User-Agent", "Element-UpdateChecker")
             .build()
 
         try {
@@ -185,7 +180,7 @@ class UpdateChecker @Inject constructor(
         val request = Request.Builder()
             .url(LATEST_RELEASE_URL)
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "MyPlayer-UpdateChecker")
+            .header("User-Agent", "Element-UpdateChecker")
             .build()
         okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
@@ -277,7 +272,7 @@ class UpdateChecker @Inject constructor(
             releaseUrl = UPDATE_WEBSITE_URL,
             releaseNotes = notes,
             apkUrl = apkDownloadUrl,
-            apkName = apkFileName ?: "MyPlayer-v$remoteVersion.apk",
+            apkName = apkFileName ?: "Element-v$remoteVersion.apk",
             apkSizeBytes = apkSizeBytes,
             publishedAt = publishedAt,
             isPreRelease = isPreRelease,

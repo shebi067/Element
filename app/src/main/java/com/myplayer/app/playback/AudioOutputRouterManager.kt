@@ -541,10 +541,10 @@ class AudioOutputRouterManager @Inject constructor(
 
                 if (playerChanged || focusChanged) {
                     runCatching {
-                        player.setAudioAttributes(baseAudioAttributes, /* handleAudioFocus = */ !current.ignoreAudioFocus)
+                        player.setAudioAttributes(baseAudioAttributes, /* handleAudioFocus = */ false)
                         player.setHandleAudioBecomingNoisy(!current.ignoreAudioFocus)
                         lastAppliedIgnoreFocus = current.ignoreAudioFocus
-                        Log.d(TAG, "Applied handleAudioFocus=${!current.ignoreAudioFocus}")
+                        Log.d(TAG, "Applied audioBecomingNoisy=${!current.ignoreAudioFocus} (SmartAudioFocus manages focus)")
                     }.onFailure { e ->
                         Log.w(TAG, "Error updating AudioAttributes: ${e.message}")
                     }

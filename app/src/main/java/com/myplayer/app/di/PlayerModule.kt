@@ -458,10 +458,11 @@ class MyPlayerDeckFactory @Inject constructor(
         }
 
         val initialIgnoreFocus = audioOutputRouterManager.state.value.ignoreAudioFocus
-        val handleFocus = if (isPrimary) !initialIgnoreFocus else false
 
+        // AudioFocus is centrally managed by SmartAudioFocusController in MusicService
+        // so crossfade deck promotions and permanent AUDIOFOCUS_LOSS auto-resume seamlessly.
         val exoPlayer = ExoPlayer.Builder(context, renderersFactory)
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ handleFocus)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(!initialIgnoreFocus)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setLoadControl(loadControl)

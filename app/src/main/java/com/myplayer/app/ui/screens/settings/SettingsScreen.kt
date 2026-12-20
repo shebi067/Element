@@ -140,7 +140,6 @@ import com.myplayer.app.ui.components.WhatsNewDialog
 import com.myplayer.app.ui.myplayer.MyPlayerAccentGreen
 import com.myplayer.app.ui.myplayer.MyPlayerAudioFxDspBridge
 import com.myplayer.app.ui.myplayer.MyPlayerInteractiveFeatureTour
-import com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager
 import com.myplayer.app.ui.myplayer.MyPlayerUiStateHolder
 import com.myplayer.app.ui.opentune.OpenTuneAutoEqDialog
 import com.myplayer.app.ui.opentune.OpenTuneCastDialog
@@ -268,7 +267,6 @@ fun SettingsScreen(
     onNavigateToPlayerStyles: () -> Unit = {},
     onNavigateToMyPlayerAppearance: () -> Unit = {},
     onNavigateToMyPlayerAudioLab: () -> Unit = {},
-    onNavigateToRemoteNotifications: () -> Unit = {},
     bottomPadding: Dp = 120.dp,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -314,7 +312,6 @@ fun SettingsScreen(
     var editNameInput by remember { mutableStateOf("") }
     var showWhatsNewDialog by remember { mutableStateOf(false) }
     var showUserManualDialog by remember { mutableStateOf(false) }
-    var showDonateDialog by remember { mutableStateOf(false) }
     var showInteractiveTour by remember { mutableStateOf(false) }
     var showAudioSettingsDialog by remember { mutableStateOf(false) }
     var showAudioPlaybackScreen by remember { mutableStateOf(false) }
@@ -628,101 +625,6 @@ fun SettingsScreen(
             }
             BackupRestoreState.Idle -> {}
         }
-    }
-
-    if (showDonateDialog) {
-        val clipboard = LocalClipboardManager.current
-        AlertDialog(
-            onDismissRequest = { showDonateDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            shape = RoundedCornerShape(24.dp),
-            icon = {
-                Icon(
-                    Icons.Filled.LocalCafe,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp)
-                )
-            },
-            title = {
-                Text(
-                    "Buy Me a Coffee",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "Element is 100% free and open with zero ads.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "UPI ID (GPay / PhonePe / Paytm)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    DEVELOPER_UPI_ID,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            IconButton(onClick = {
-                                clipboard.setText(AnnotatedString(DEVELOPER_UPI_ID))
-                                Toast.makeText(context, "UPI ID copied: $DEVELOPER_UPI_ID", Toast.LENGTH_SHORT).show()
-                            }) {
-                                Icon(
-                                    Icons.Filled.ContentCopy,
-                                    contentDescription = "Copy UPI ID",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val upiUri = Uri.parse("upi://pay?pa=$DEVELOPER_UPI_ID&pn=Ashutosh%20Gupta&cu=INR&tn=Support%20MyPlayer")
-                        val upiIntent = Intent(Intent.ACTION_VIEW, upiUri)
-                        try {
-                            context.startActivity(Intent.createChooser(upiIntent, "Pay with UPI"))
-                        } catch (_: Exception) {
-                            clipboard.setText(AnnotatedString(DEVELOPER_UPI_ID))
-                            Toast.makeText(context, "No UPI app found. UPI ID copied to clipboard!", Toast.LENGTH_LONG).show()
-                        }
-                        showDonateDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Text("Pay with UPI (GPay)")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDonateDialog = false }) {
-                    Text("Close")
-                }
-            }
-        )
     }
 
     if (showNameDialog) {
@@ -1713,6 +1615,35 @@ fun SettingsScreen(
             categoryKey = "about",
             categoryTitle = "About",
             groupTitle = "Updates",
+            title = "Check for Updates",
+            summary = "Auto-download latest Element release from GitHub (shebi067/Element)",
+            render = {
+                var includeBeta by remember { mutableStateOf(viewModel.updateChecker.includeBetaReleases) }
+                Column {
+                    OpenTuneNavRow(
+                        title = "Check for Updates",
+                        summary = "Current: v${BuildConfig.VERSION_NAME} • Tap to check & auto-download",
+                        icon = Icons.Filled.SystemUpdate,
+                        onClick = { viewModel.checkForUpdates() }
+                    )
+                    OpenTuneRowDivider()
+                    OpenTuneToggleRow(
+                        title = "Include Pre-release / Beta Updates",
+                        summary = "Receive early test builds from GitHub Releases",
+                        icon = Icons.Filled.SystemUpdate,
+                        checked = includeBeta,
+                        onChange = { enabled ->
+                            includeBeta = enabled
+                            viewModel.updateChecker.includeBetaReleases = enabled
+                        }
+                    )
+                }
+            }
+        ),
+        SearchableSettingEntry(
+            categoryKey = "about",
+            categoryTitle = "About",
+            groupTitle = "Updates",
             title = "What's New in v${BuildConfig.VERSION_NAME}",
             summary = "See new features and improvements in this release",
             render = {
@@ -1729,11 +1660,11 @@ fun SettingsScreen(
             categoryTitle = "About",
             groupTitle = "App Info",
             title = "Element",
-            summary = "Element v${BuildConfig.VERSION_NAME} • Standalone Edition",
+            summary = "Element v${BuildConfig.VERSION_NAME} • github.com/shebi067/Element",
             render = {
                 OpenTuneSettingRow(
                     title = "Element",
-                    summary = "Element v${BuildConfig.VERSION_NAME} • Standalone Edition",
+                    summary = "Element v${BuildConfig.VERSION_NAME} • By Shahbaz Ashraf",
                     icon = Icons.Filled.MusicNote
                 )
             }
@@ -1741,7 +1672,6 @@ fun SettingsScreen(
     )
 
     val mainListState = rememberLazyListState()
-    val isDonateHighlighted = MyPlayerRemoteNotificationManager.highlightDonateSection
     val activeCategory = SETTINGS_CATEGORY_LIST.firstOrNull { it.key == openCategoryKey }
 
     AnimatedContent(
@@ -1930,64 +1860,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // Highlighted Donate Banner if triggered by Remote Notification
-                if (isDonateHighlighted) {
-                    item(key = "donate_highlight_banner") {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = NeonLimePrimary.copy(alpha = 0.16f),
-                            border = BorderStroke(1.5.dp, NeonLimePrimary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                                .clickable {
-                                    MyPlayerRemoteNotificationManager.highlightDonateSection = false
-                                    showDonateDialog = true
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text("☕", fontSize = 24.sp)
-                                    Column {
-                                        Text(
-                                            text = "Support Element Here!",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "100% free app • Zero ads • Tap to donate via UPI",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Button(
-                                    onClick = {
-                                        MyPlayerRemoteNotificationManager.highlightDonateSection = false
-                                        showDonateDialog = true
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = NeonLimePrimary,
-                                        contentColor = Color.Black
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Donate 👍", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if (q.isNotEmpty()) {
                     // ── Search Results Mode ───────────────────────────────────
                     val hits = allEntries.filter { entry ->
@@ -2070,8 +1942,7 @@ fun SettingsScreen(
                                         title = cat.title,
                                         summary = dynamicSummary,
                                         icon = cat.icon,
-                                        dot = (cat.key == "account" && (isYouTubeLoggedIn || isSpotifyLoggedIn)) ||
-                                            (cat.key == "about" && MyPlayerRemoteNotificationManager.unreadCount > 0),
+                                        dot = (cat.key == "account" && (isYouTubeLoggedIn || isSpotifyLoggedIn)),
                                         onClick = { openCategoryKey = cat.key }
                                     )
                                 }
@@ -2082,7 +1953,7 @@ fun SettingsScreen(
 
                     item(key = "footer_text") {
                         Text(
-                            text = "Element v${BuildConfig.VERSION_NAME} • OpenTune UI Edition",
+                            text = "Element v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp)
@@ -2095,7 +1966,6 @@ fun SettingsScreen(
 }
 
 private const val DEVELOPER_EMAIL = ""
-private const val DEVELOPER_UPI_ID = ""
 
 private fun sendEmail(
     context: Context,

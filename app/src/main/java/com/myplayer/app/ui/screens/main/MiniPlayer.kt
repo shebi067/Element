@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +73,7 @@ fun MiniPlayer(
     val t = collapseProgress.coerceIn(0f, 1f)
     val livePositionMs by mainViewModel.currentPosition.collectAsStateWithLifecycle()
     val liveDurationMs by mainViewModel.currentDuration.collectAsStateWithLifecycle()
+    val isBuffering by mainViewModel.isBuffering.collectAsStateWithLifecycle()
 
     val effectiveDurationMs = remember(song.duration, liveDurationMs) {
         when {
@@ -229,12 +231,20 @@ fun MiniPlayer(
                         onClick = onPlayPauseClick,
                         modifier = Modifier.size(38.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                strokeWidth = 2.4.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
 
                     if (t < 0.6f) {

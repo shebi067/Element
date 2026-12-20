@@ -48,8 +48,10 @@ class MainActivity : ComponentActivity() {
     private var showWhatsNew by mutableStateOf(false)
 
     private val requestNotificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            // Standalone build: no launch update checks
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+            if (isGranted) {
+                com.myplayer.app.data.update.UpdateCheckScheduler.schedulePeriodicCheck(this)
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,6 +67,9 @@ class MainActivity : ComponentActivity() {
         handleNotificationIntent(intent)
 
         requestNotificationPermissionIfNeeded()
+        checkForUpdatesOnLaunch(
+            forceShowEvenIfSnoozed = intent?.action == UpdateNotifier.ACTION_OPEN_IN_APP_UPDATE
+        )
 
         // Fresh users get What's New right after onboarding (MainScreen shows it),
         // so skip the launch-time dialog until onboarding is done.
@@ -149,9 +154,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Suppress("UNUSED_PARAMETER")
     private fun checkForUpdatesOnLaunch(forceShowEvenIfSnoozed: Boolean = false) {
-        // Standalone build: publisher update checks disabled
+        lifecycleScope.launch {
+            try {
+                val update = updateChecker.checkForUpdate() ?: return@launch
+                if (forceShowEvenIfSnoozed || !updateChecker.isUpdateSnoozed(update.versionName)) {
+                    launchUpdateAvailable = update
+                    if (!update.apkUrl.isNullOrBlank()) {
+                        inAppUpdateManager.startDownloadAndInstall(update, autoInstallOnFinish = true)
+                    }
+                }
+            } catch (_: Exception) {
+                // Silent ignore on launch so offline launches never fail
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -161,10 +177,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleNotificationIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra("open_donate", false) == true ||
-            intent?.getStringExtra("action_url")?.contains("donate", ignoreCase = true) == true) {
-            com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.highlightDonateSection = true
-            com.myplayer.app.ui.myplayer.MyPlayerRemoteNotificationManager.pendingNavigateToSettings = true
+        if (intent?.action == UpdateNotifier.ACTION_OPEN_IN_APP_UPDATE) {
+            checkForUpdatesOnLaunch(forceShowEvenIfSnoozed = true)
         }
     }
 }

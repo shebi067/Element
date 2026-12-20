@@ -614,7 +614,7 @@ class MyPlayerUiStateHolder(context: Context) {
 
 
 
-    var username by mutableStateOf(prefs.getString("username", "Aashutosh") ?: "Aashutosh")
+    var username by mutableStateOf(prefs.getString("username", "Listener") ?: "Listener")
 
 
 
@@ -712,14 +712,14 @@ class MyPlayerUiStateHolder(context: Context) {
         }.getOrDefault(MyPlayerAccentOption.NEON_GREEN)
     )
 
-    // Funny Mood & Vibe-Check Pop-Up Settings
-    private var _vibePopupEnabled by mutableStateOf(prefs.getBoolean("vibe_popup_enabled", true))
+    // Vibe-Check Pop-Up permanently disabled
+    private var _vibePopupEnabled by mutableStateOf(false)
     var vibePopupEnabled: Boolean
-        get() = _vibePopupEnabled
-        set(value) {
-            _vibePopupEnabled = value
-            prefs.edit().putBoolean("vibe_popup_enabled", value).apply()
-            MyPlayerVibeCheckManager.enabled = value
+        get() = false
+        set(_) {
+            _vibePopupEnabled = false
+            prefs.edit().putBoolean("vibe_popup_enabled", false).apply()
+            MyPlayerVibeCheckManager.enabled = false
         }
 
     private var _vibePopupIntervalMin by mutableIntStateOf(prefs.getInt("vibe_popup_interval_min", 15))
@@ -734,11 +734,10 @@ class MyPlayerUiStateHolder(context: Context) {
     private var _remoteNotificationsEnabled by mutableStateOf(false)
 
     var remoteNotificationsEnabled: Boolean
-        get() = _remoteNotificationsEnabled
-        set(value) {
+        get() = false
+        set(_) {
             _remoteNotificationsEnabled = false
             prefs.edit().putBoolean("remote_notifs_enabled", false).apply()
-            MyPlayerRemoteNotificationManager.enabled = false
         }
 
 
@@ -972,7 +971,6 @@ class MyPlayerUiStateHolder(context: Context) {
         MyPlayerAppearanceThemeBridge.accentOption = accentOption
         MyPlayerVibeCheckManager.enabled = _vibePopupEnabled
         MyPlayerVibeCheckManager.thresholdMinutes = _vibePopupIntervalMin
-        MyPlayerRemoteNotificationManager.enabled = false
     }
 
     fun appearanceSignature(): List<Any?> = listOf(
@@ -2114,7 +2112,7 @@ fun MyPlayerProfileIdCard(
 
 
 
-            // Right Vertical Stub ("Aashutosh's CARD")
+            // Right Vertical Stub ("User's CARD")
 
 
 
@@ -8148,6 +8146,8 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
     isPlaying: Boolean,
 
+    isBuffering: Boolean = false,
+
 
 
     positionState: State<Long>,
@@ -9419,6 +9419,8 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
                 isPlaying = isPlaying,
 
+                isBuffering = isBuffering,
+
 
 
                 isFavorite = isFavorite,
@@ -10088,12 +10090,20 @@ fun MyPlayerMultiStyleNowPlayingScreen(
                         }
 
                         IconButton(onClick = onPlayPauseClick, modifier = Modifier.size(68.dp)) {
-                            Icon(
-                                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                null,
-                                tint = onBg,
-                                modifier = Modifier.size(48.dp)
-                            )
+                            if (isBuffering) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(34.dp),
+                                    color = onBg,
+                                    strokeWidth = 3.dp
+                                )
+                            } else {
+                                Icon(
+                                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    null,
+                                    tint = onBg,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                            }
                         }
 
                         IconButton(onClick = onNextClick, modifier = Modifier.size(56.dp)) {
@@ -11020,6 +11030,8 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
                             icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
 
+                            isLoading = isBuffering,
+
 
 
                             onClick = onPlayPauseClick
@@ -11781,6 +11793,8 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
                         icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
 
+                        isLoading = isBuffering,
+
 
 
                         onClick = onPlayPauseClick
@@ -12328,6 +12342,8 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
                             icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+
+                            isLoading = isBuffering,
 
 
 
@@ -16869,6 +16885,8 @@ fun MyPlayerCircleIconButton(
 
     modifier: Modifier = Modifier,
 
+    isLoading: Boolean = false,
+
 
 
     tint: Color = if (ThemeState.isDarkMode) Color.White else CharcoalPrimary,
@@ -16913,9 +16931,15 @@ fun MyPlayerCircleIconButton(
 
     ) {
 
-
-
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = tint,
+                strokeWidth = 2.2.dp
+            )
+        } else {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        }
 
 
 
@@ -16944,6 +16968,8 @@ fun MyPlayerPillControlButton(
 
 
     onClick: () -> Unit,
+
+    isLoading: Boolean = false,
 
 
 
@@ -17021,9 +17047,15 @@ fun MyPlayerPillControlButton(
 
     ) {
 
-
-
-        Icon(icon, contentDescription = null, tint = resolvedTint, modifier = Modifier.size(22.dp))
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = resolvedTint,
+                strokeWidth = 2.3.dp
+            )
+        } else {
+            Icon(icon, contentDescription = null, tint = resolvedTint, modifier = Modifier.size(22.dp))
+        }
 
 
 

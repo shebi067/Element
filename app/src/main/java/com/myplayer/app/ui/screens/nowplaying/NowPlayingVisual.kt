@@ -80,6 +80,7 @@ fun NowPlayingVisual(
     durationMs: Long,
     positionMs: Long,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
     isFavorite: Boolean = false,
     isShuffleEnabled: Boolean = false,
     repeatMode: Int = 0,
@@ -694,12 +695,20 @@ fun NowPlayingVisual(
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = playBtnIcon,
-                                modifier = Modifier.size(38.dp)
-                            )
+                            if (isBuffering) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(34.dp),
+                                    color = playBtnIcon,
+                                    strokeWidth = 3.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = playBtnIcon,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
                         }
                     }
 

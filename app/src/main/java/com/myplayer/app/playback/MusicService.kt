@@ -77,6 +77,7 @@ class MusicService : MediaSessionService() {
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     private var mediaSession: MediaSession? = null
+    private var smartAudioFocusController: SmartAudioFocusController? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -87,6 +88,9 @@ class MusicService : MediaSessionService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             super.onIsPlayingChanged(isPlaying)
+            if (isPlaying) {
+                smartAudioFocusController?.onPlayRequested(isUserOrTrackAction = true)
+            }
             updateServiceLocks(isPlaying || player.playWhenReady)
         }
 
@@ -304,6 +308,12 @@ class MusicService : MediaSessionService() {
                 ) {
                     return
                 }
+                val target = if (this@MusicService.player !== deckPlayer) this@MusicService.player else deckPlayer
+                val allowed = smartAudioFocusController?.onPlayRequested(isUserOrTrackAction = true) ?: true
+                if (!allowed) {
+                    target.pause()
+                    return
+                }
                 if (this@MusicService.player !== deckPlayer) {
                     this@MusicService.player.play()
                     return
@@ -312,11 +322,49 @@ class MusicService : MediaSessionService() {
             }
 
             override fun pause() {
+                if (smartAudioFocusController?.isPerformingInternalPauseOrResume != true &&
+                    !playbackStateManager.isBuffering.value
+                ) {
+                    smartAudioFocusController?.onUserManualPauseOrStop()
+                }
                 if (this@MusicService.player !== deckPlayer) {
                     this@MusicService.player.pause()
                     return
                 }
                 super.pause()
+            }
+
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) {
+                    val allowed = smartAudioFocusController?.onPlayRequested(isUserOrTrackAction = true) ?: true
+                    if (!allowed) {
+                        if (this@MusicService.player !== deckPlayer) {
+                            this@MusicService.player.playWhenReady = false
+                        } else {
+                            super.setPlayWhenReady(false)
+                        }
+                        return
+                    }
+                } else if (
+                    smartAudioFocusController?.isPerformingInternalPauseOrResume != true &&
+                    !playbackStateManager.isBuffering.value
+                ) {
+                    smartAudioFocusController?.onUserManualPauseOrStop()
+                }
+                if (this@MusicService.player !== deckPlayer) {
+                    this@MusicService.player.playWhenReady = playWhenReady
+                    return
+                }
+                super.setPlayWhenReady(playWhenReady)
+            }
+
+            override fun stop() {
+                smartAudioFocusController?.onUserManualPauseOrStop()
+                if (this@MusicService.player !== deckPlayer) {
+                    this@MusicService.player.stop()
+                    return
+                }
+                super.stop()
             }
 
             override fun seekToNext() {
@@ -372,6 +420,35 @@ class MusicService : MediaSessionService() {
         wifiLock = wifiManager.createWifiLock(wifiLockMode, "MyPlayer:MusicServiceWifiLock").apply {
             setReferenceCounted(false)
         }
+
+        smartAudioFocusController = SmartAudioFocusController(
+            context = this,
+            shouldIgnoreAudioFocus = {
+                audioOutputRouterManager.isSplitRoutingActive &&
+                    audioOutputRouterManager.state.value.ignoreAudioFocus
+            },
+            isElementPlayingOrBuffering = {
+                player.isPlaying || player.playWhenReady || playbackStateManager.isBuffering.value
+            },
+            isElementActivelyPlaying = {
+                player.isPlaying
+            },
+            onPauseForExternalAudio = {
+                if (audioFeatureManagers.isCrossfading || audioFeatureManagers.awaitingOnlineCrossfadeNext) {
+                    audioFeatureManagers.abortActiveCrossfade(serviceScope)
+                }
+                player.pause()
+            },
+            onResumeAfterExternalAudio = {
+                if (player.mediaItemCount > 0) {
+                    player.volume = 1f
+                    player.play()
+                }
+            },
+            onSetDuckVolume = { vol ->
+                player.volume = vol
+            }
+        )
 
         val callback = object : MediaSession.Callback {
             override fun onConnect(
@@ -573,6 +650,8 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        smartAudioFocusController?.release()
+        smartAudioFocusController = null
         com.myplayer.app.ui.myplayer.MyPlayerAudioFxDspBridge.onUpdatePlaybackSpeedPitch = null
         com.myplayer.app.ui.myplayer.MyPlayerAudioFxDspBridge.onUpdateCrossfadeConfig = null
         releaseLocks()

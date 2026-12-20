@@ -103,6 +103,11 @@ fun MyPlayerInAppUpdateSheet(
 
     LaunchedEffect(updateInfo.versionName, updateInfo.apkUrl) {
         inAppUpdateManager.syncExistingDownloadState(updateInfo)
+        if (!updateInfo.apkUrl.isNullOrBlank() &&
+            inAppUpdateManager.downloadState.value is InAppDownloadState.Idle
+        ) {
+            inAppUpdateManager.startDownloadAndInstall(updateInfo, autoInstallOnFinish = true)
+        }
     }
 
     ModalBottomSheet(

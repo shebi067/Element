@@ -107,7 +107,7 @@ Element/
 
 1. **Clone the repository:**
    ```bash
-   git clone <your-repo-url>
+   git clone https://github.com/shebi067/Element.git
    cd Element
    ```
 

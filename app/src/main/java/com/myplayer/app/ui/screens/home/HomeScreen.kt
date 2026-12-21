@@ -269,8 +269,9 @@ fun HomeScreen(
                 subtitle = song.artist,
                 thumbnailUrl = song.albumArt,
                 onPlay = {
-                    viewModel.playSong(speedDialSongs, idx)
-                    onNavigateToNowPlaying()
+                    if (viewModel.playSong(speedDialSongs, idx)) {
+                        onNavigateToNowPlaying()
+                    }
                 },
                 onAddToQueue = { viewModel.addToQueue(song) }
             )
@@ -279,8 +280,7 @@ fun HomeScreen(
 
     val onShuffleSpeedDial: () -> Unit = {
         val shuffled = speedDialSongs.shuffled()
-        if (shuffled.isNotEmpty()) {
-            viewModel.playSong(shuffled, 0)
+        if (shuffled.isNotEmpty() && viewModel.playSong(shuffled, 0)) {
             onNavigateToNowPlaying()
         }
     }
@@ -300,8 +300,9 @@ fun HomeScreen(
         OpenTuneRecentsBottomSheet(
             recentSongs = recentsPool,
             onPlaySongAt = { idx ->
-                viewModel.playSong(recentsPool, idx)
-                onNavigateToNowPlaying()
+                if (viewModel.playSong(recentsPool, idx)) {
+                    onNavigateToNowPlaying()
+                }
             },
             onDismiss = { showRecentsSheet = false }
         )
@@ -618,14 +619,16 @@ fun HomeScreen(
                         songs = recommendations,
                         currentPlayingId = currentSong?.videoId ?: currentSong?.id,
                         onPlaySongAt = { index ->
-                            viewModel.playRecommendedSongs(recommendations, index)
-                            onNavigateToNowPlaying()
+                            if (viewModel.playRecommendedSongs(recommendations, index)) {
+                                onNavigateToNowPlaying()
+                            }
                         },
                         onAddToQueue = { reco -> viewModel.addToQueue(reco) },
                         onOpenRecents = { showRecentsSheet = true },
                         onPlayAll = {
-                            viewModel.playRecommendedSongs(recommendations, 0)
-                            onNavigateToNowPlaying()
+                            if (viewModel.playRecommendedSongs(recommendations, 0)) {
+                                onNavigateToNowPlaying()
+                            }
                         }
                     )
                 }

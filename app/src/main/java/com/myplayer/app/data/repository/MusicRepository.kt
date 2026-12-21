@@ -57,6 +57,10 @@ class MusicRepository @Inject constructor(
         playlistRepository.renamePlaylist(playlistId, newName)
     }
 
+    suspend fun updatePlaylistCover(playlistId: Long, coverUri: String?) {
+        playlistRepository.updatePlaylistCover(playlistId, coverUri)
+    }
+
     suspend fun deletePlaylist(playlist: PlaylistEntity) {
         playlistRepository.deletePlaylist(playlist)
     }

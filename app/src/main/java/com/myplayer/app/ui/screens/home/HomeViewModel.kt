@@ -157,6 +157,10 @@ class HomeViewModel @Inject constructor(
             }
         }
 
+    private val downloadedIdSet: StateFlow<Set<String>> = downloadRepository.getAllDownloads()
+        .map { list -> list.map { it.id }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
     val recentSongs: StateFlow<List<SongEntity>> = downloadedEntities
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -216,12 +220,13 @@ class HomeViewModel @Inject constructor(
             }
         }
 
-        // 2. Sync local library signals on IO thread after 2 seconds
+        // 2. Sync recent listening history + most played + favorites + downloads into AI brain
         viewModelScope.launch(Dispatchers.IO) {
-            delay(2_000L)
-            combine(mostPlayed, favoriteSongs, downloadedEntities) { most, fav, down ->
+            delay(1_200L)
+            combine(recentHistorySongs, mostPlayed, favoriteSongs, downloadedEntities) { recent, most, fav, down ->
                 val favIds = fav.map { it.id }.toSet()
-                val allSongsList = (fav + most + down).distinctBy { it.id }
+                // Put recent history & most played first so recency and high-play-count tracks shape Quick Picks
+                val allSongsList = (recent + most + fav + down).distinctBy { it.videoId ?: it.id }
                 allSongsList to favIds
             }.collect { (localSignals, favIds) ->
                 if (localSignals.isNotEmpty()) {
@@ -354,14 +359,23 @@ class HomeViewModel @Inject constructor(
 
     fun refreshHomeFeed() {
         viewModelScope.launch(Dispatchers.IO) {
-            refreshAiRecommendations()
+            refreshAiRecommendations(forceRefresh = true)
         }
     }
 
-    private suspend fun refreshAiRecommendations() {
+    private suspend fun refreshAiRecommendations(forceRefresh: Boolean = false) {
         _isLoadingRecommendations.value = true
         try {
-            val list = aiModel.generateRecommendations(limit = 45)
+            // Ensure latest recent history & most played tracks are synced before ranking Quick Picks
+            val recentSnap = runCatching { recentHistoryRepository.getRecentHistory().first() }.getOrDefault(emptyList())
+            val mostSnap = runCatching { repository.getMostPlayedSongs().first() }.getOrDefault(emptyList())
+            val favSnap = runCatching { repository.getFavoriteSongs().first() }.getOrDefault(emptyList())
+            val mergedSignals = (recentSnap + mostSnap + favSnap).distinctBy { it.videoId ?: it.id }
+            if (mergedSignals.isNotEmpty()) {
+                aiModel.syncLibrarySignals(mergedSignals, favSnap.map { it.id }.toSet())
+            }
+
+            val list = aiModel.generateRecommendations(limit = 45, forceRefresh = forceRefresh)
             if (list.isNotEmpty()) {
                 _aiRecommendations.value = list
             }
@@ -470,12 +484,29 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun playSong(songs: List<SongEntity>, startIndex: Int) {
-        musicController.playSongs(songs, startIndex)
-        val song = songs.getOrNull(startIndex) ?: return
+    private fun isSongAvailableOffline(song: SongEntity): Boolean {
+        val p = song.path
+        if (p.startsWith("/") || p.startsWith("content://") || p.startsWith("file://")) {
+            return true
+        }
+        val dlSet = downloadedIdSet.value
+        val cleanId = (song.videoId ?: song.id).removePrefix("online://").removePrefix("spotify:").trim()
+        return dlSet.contains(song.id) || (cleanId.isNotBlank() && dlSet.contains(cleanId))
+    }
+
+    fun playSong(songs: List<SongEntity>, startIndex: Int): Boolean {
+        if (songs.isEmpty()) return false
+        val clamped = startIndex.coerceIn(0, songs.lastIndex)
+        val song = songs[clamped]
+        if (!musicController.isNetworkAvailable() && !isSongAvailableOffline(song)) {
+            musicController.setCustomError("No internet connection")
+            return false
+        }
+        musicController.playSongs(songs, clamped)
         viewModelScope.launch(Dispatchers.IO) {
             repository.recordPlayedSong(song)
         }
+        return true
     }
 
     fun toggleFavorite(song: SongEntity, isCurrentlyFavorite: Boolean) {
@@ -485,9 +516,16 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { repository.toggleFavorite(com.myplayer.app.data.repository.PlayableSong.Local(song), isCurrentlyFavorite) }
     }
 
-    fun playRecommendedSongs(songs: List<RecommendationSong>, startIndex: Int = 0) {
-        if (songs.isEmpty()) return
+    fun playRecommendedSongs(songs: List<RecommendationSong>, startIndex: Int = 0): Boolean {
+        if (songs.isEmpty()) return false
         val clampedIndex = startIndex.coerceIn(0, songs.size - 1)
+        val targetReco = songs[clampedIndex]
+        val dlSet = downloadedIdSet.value
+        val cleanTargetId = targetReco.videoId.removePrefix("online://").removePrefix("spotify:").trim()
+        if (!musicController.isNetworkAvailable() && !dlSet.contains(targetReco.videoId) && !dlSet.contains(cleanTargetId)) {
+            musicController.setCustomError("No internet connection")
+            return false
+        }
         val onlineSongs = songs.map { song ->
             OnlineSong(
                 videoId = song.videoId,
@@ -506,11 +544,19 @@ class HomeViewModel @Inject constructor(
                 repository.recordPlayedSong(selected.toSongEntity())
             }
         }
+        return true
     }
 
-    fun playOnlineSongs(songs: List<OnlineSong>, startIndex: Int = 0) {
-        if (songs.isEmpty()) return
+    fun playOnlineSongs(songs: List<OnlineSong>, startIndex: Int = 0): Boolean {
+        if (songs.isEmpty()) return false
         val clampedIndex = startIndex.coerceIn(0, songs.size - 1)
+        val targetOnline = songs[clampedIndex]
+        val dlSet = downloadedIdSet.value
+        val cleanTargetId = targetOnline.videoId.removePrefix("online://").removePrefix("spotify:").trim()
+        if (!musicController.isNetworkAvailable() && !dlSet.contains(targetOnline.videoId) && !dlSet.contains(cleanTargetId)) {
+            musicController.setCustomError("No internet connection")
+            return false
+        }
         val mapped = songs.map { song ->
             if (song.streamUrl.isNullOrBlank()) {
                 song.copy(streamUrl = "online://${song.videoId}")
@@ -525,6 +571,7 @@ class HomeViewModel @Inject constructor(
                 repository.recordPlayedSong(selected.toSongEntity())
             }
         }
+        return true
     }
 
     fun addToQueue(song: SongEntity) {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,11 +63,17 @@ fun TabletPlayerScreen(
     artUri: String?,
     durationMs: Long,
     positionMs: Long,
+    bufferedPositionMs: Long = 0L,
     isPlaying: Boolean,
     isBuffering: Boolean = false,
     isFavorite: Boolean,
     isShuffleOn: Boolean,
     repeatMode: Int,
+    canDownload: Boolean = false,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
+    downloadProgress: Float? = null,
+    onDownloadClick: () -> Unit = {},
     queue: List<SongEntity>,
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
@@ -99,6 +106,8 @@ fun TabletPlayerScreen(
         }
     }
 
+    val latestOnNext by rememberUpdatedState(onNextClick)
+    val latestOnPrevious by rememberUpdatedState(onPreviousClick)
     val (currentVolume, setVolume) = rememberSystemVolume()
 
     Row(
@@ -268,6 +277,49 @@ fun TabletPlayerScreen(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (canDownload) {
+                    IconButton(
+                        onClick = onDownloadClick,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        when {
+                            isDownloading -> {
+                                if (downloadProgress != null && downloadProgress > 0.03f) {
+                                    CircularProgressIndicator(
+                                        progress = { downloadProgress },
+                                        modifier = Modifier.size(20.dp),
+                                        color = TextWhite,
+                                        trackColor = TextSecondary.copy(alpha = 0.25f),
+                                        strokeWidth = 2.2.dp
+                                    )
+                                } else {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = TextWhite,
+                                        strokeWidth = 2.2.dp
+                                    )
+                                }
+                            }
+                            isDownloaded -> {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Downloaded",
+                                    tint = Color(0xFF4ADE80),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = "Download",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 IconButton(
                     onClick = onSleepTimerClick,
                     modifier = Modifier.size(40.dp)
@@ -307,7 +359,7 @@ fun TabletPlayerScreen(
 
             Spacer(Modifier.weight(0.08f))
 
-            // Center Content: Album Artwork Hero
+            // Center Content: Album Artwork Hero with Calibrated Left/Right Swipe
             Box(
                 modifier = Modifier
                     .size(280.dp)
@@ -317,7 +369,42 @@ fun TabletPlayerScreen(
                         ambientColor = Color.Black.copy(alpha = 0.6f),
                         spotColor = Color.Black.copy(alpha = 0.8f)
                     )
-                    .clip(RoundedCornerShape(26.dp)),
+                    .clip(RoundedCornerShape(26.dp))
+                    .pointerInput(Unit) {
+                        val thresholdPx = 72.dp.toPx()
+                        var totalDragX = 0f
+                        var triggered = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                totalDragX = 0f
+                                triggered = false
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                if (!triggered) totalDragX += dragAmount
+                            },
+                            onDragEnd = {
+                                if (!triggered) {
+                                    when {
+                                        totalDragX <= -thresholdPx -> {
+                                            triggered = true
+                                            latestOnNext()
+                                        }
+                                        totalDragX >= thresholdPx -> {
+                                            triggered = true
+                                            latestOnPrevious()
+                                        }
+                                    }
+                                }
+                                totalDragX = 0f
+                                triggered = false
+                            },
+                            onDragCancel = {
+                                totalDragX = 0f
+                                triggered = false
+                            }
+                        )
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 AlbumArtImage(
@@ -388,9 +475,10 @@ fun TabletPlayerScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Custom Scrubbable Progress Bar with Thumb & Time Labels
+            // Custom Scrubbable Progress Bar with YT Music Buffered Tint, Thumb & Time Labels
             TabletProgressBar(
                 positionMs = positionMs,
+                bufferedPositionMs = bufferedPositionMs,
                 durationMs = duration,
                 onSeek = onSeek,
                 modifier = Modifier
@@ -633,6 +721,7 @@ private fun EqualizerBars(
 @Composable
 private fun TabletProgressBar(
     positionMs: Long,
+    bufferedPositionMs: Long = 0L,
     durationMs: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
@@ -642,6 +731,7 @@ private fun TabletProgressBar(
 
     val safeDuration = durationMs.coerceAtLeast(1L)
     val currentFraction = if (isDragging) dragFraction else (positionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
+    val bufferedFraction = (bufferedPositionMs.coerceAtLeast(positionMs).toFloat() / safeDuration).coerceIn(currentFraction, 1f)
 
     Column(modifier = modifier) {
         BoxWithConstraints(
@@ -686,6 +776,17 @@ private fun TabletProgressBar(
                     size = Size(size.width, trackHeight),
                     cornerRadius = cornerRadius
                 )
+
+                // YT Music style buffered secondary progress (semi-transparent red/white tint)
+                val bufferedWidth = size.width * bufferedFraction
+                if (bufferedWidth > size.width * currentFraction + 2f) {
+                    drawRoundRect(
+                        color = Color(0xFFFF6B7A).copy(alpha = 0.42f),
+                        topLeft = Offset(0f, centerY - trackHeight / 2),
+                        size = Size(bufferedWidth, trackHeight),
+                        cornerRadius = cornerRadius
+                    )
+                }
 
                 // Active played progress
                 val activeWidth = size.width * currentFraction

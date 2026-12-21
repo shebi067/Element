@@ -229,6 +229,14 @@ class PlaylistRepository @Inject constructor(
         }
     }
 
+    suspend fun updatePlaylistCover(playlistId: Long, coverUri: String?) = withContext(Dispatchers.IO) {
+        try {
+            playlistDao.updatePlaylistCover(playlistId, coverUri)
+        } catch (e: Exception) {
+            android.util.Log.e("PlaylistRepository", "Failed to update cover for playlist $playlistId", e)
+        }
+    }
+
     suspend fun deletePlaylist(playlist: PlaylistEntity) = withContext(Dispatchers.IO) {
         try {
             playlistDao.deleteAllSongsFromPlaylist(playlist.id)

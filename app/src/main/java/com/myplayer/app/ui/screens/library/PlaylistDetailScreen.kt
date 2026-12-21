@@ -1,14 +1,18 @@
 package com.myplayer.app.ui.screens.library
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -78,6 +82,53 @@ fun PlaylistDetailScreen(
     // Playlist rename flow: editable name buffer prefilled from current playlist
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameInput by remember { mutableStateOf("") }
+
+    // Custom 1:1 Gallery Cover Picker & Cropper state
+    val coverCoroutineScope = rememberCoroutineScope()
+    var pendingCropBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var showCoverOptionsMenu by remember { mutableStateOf(false) }
+    val galleryCoverLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { selectedUri ->
+        if (selectedUri != null) {
+            coverCoroutineScope.launch {
+                val bmp = PlaylistCoverImageHelper.loadOrientedBitmap(context, selectedUri)
+                if (bmp != null) {
+                    pendingCropBitmap = bmp
+                } else {
+                    android.widget.Toast.makeText(context, "Unable to load selected image", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    pendingCropBitmap?.let { bitmapToCrop ->
+        PlaylistCoverCropDialog(
+            bitmap = bitmapToCrop,
+            onDismiss = { pendingCropBitmap = null },
+            onConfirmCrop = { zoom, panX, panY, viewportPx ->
+                val pid = playlist?.id ?: playlistId
+                coverCoroutineScope.launch {
+                    val savedPath = PlaylistCoverImageHelper.saveSquarePlaylistCover(
+                        context = context,
+                        playlistId = pid,
+                        source = bitmapToCrop,
+                        zoom = zoom,
+                        panX = panX,
+                        panY = panY,
+                        viewportSizePx = viewportPx
+                    )
+                    pendingCropBitmap = null
+                    if (!savedPath.isNullOrBlank()) {
+                        viewModel.updatePlaylistCover(savedPath)
+                        android.widget.Toast.makeText(context, "Playlist cover updated", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        android.widget.Toast.makeText(context, "Failed to save cover image", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
 
     songToRemoveDownload?.let { song ->
         AlertDialog(
@@ -163,6 +214,51 @@ fun PlaylistDetailScreen(
                 modifier = Modifier.weight(1f)
             )
 
+            Box {
+                ClayIconButton(
+                    onClick = {
+                        if (!playlist?.coverImageUri.isNullOrBlank()) {
+                            showCoverOptionsMenu = true
+                        } else {
+                            galleryCoverLauncher.launch("image/*")
+                        }
+                    },
+                    size = 48.dp
+                ) {
+                    Icon(Icons.Filled.AddPhotoAlternate, "Change Playlist Cover", tint = MaterialTheme.colorScheme.primary)
+                }
+                DropdownMenu(
+                    expanded = showCoverOptionsMenu,
+                    onDismissRequest = { showCoverOptionsMenu = false },
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Choose Cover from Gallery", color = MaterialTheme.colorScheme.onSurface) },
+                        leadingIcon = { Icon(Icons.Filled.PhotoLibrary, null, tint = MaterialTheme.colorScheme.primary) },
+                        onClick = {
+                            showCoverOptionsMenu = false
+                            galleryCoverLauncher.launch("image/*")
+                        }
+                    )
+                    if (!playlist?.coverImageUri.isNullOrBlank()) {
+                        DropdownMenuItem(
+                            text = { Text("Reset to Default Cover", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                showCoverOptionsMenu = false
+                                val pid = playlist?.id ?: playlistId
+                                coverCoroutineScope.launch {
+                                    PlaylistCoverImageHelper.deletePlaylistCoverFiles(context, pid)
+                                    viewModel.updatePlaylistCover(null)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.width(8.dp))
+
             ClayIconButton(
                 onClick = {
                     renameInput = playlist?.name ?: ""
@@ -172,6 +268,8 @@ fun PlaylistDetailScreen(
             ) {
                 Icon(Icons.Filled.Edit, "Rename Playlist", tint = MaterialTheme.colorScheme.onSurface)
             }
+
+            Spacer(Modifier.width(8.dp))
 
             ClayIconButton(onClick = { showAddSheet = true }, size = 48.dp) {
                 Icon(Icons.Filled.Add, "Add Songs", tint = ClayPrimary)
@@ -231,13 +329,39 @@ fun PlaylistDetailScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val emptyCoverUri = playlist?.coverImageUri
                     Box(
                         modifier = Modifier
-                            .size(100.dp)
-                            .clayConcave(borderRadius = 50.dp, backgroundColor = MaterialTheme.colorScheme.surface),
+                            .size(112.dp)
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(26.dp))
+                            .clickable { galleryCoverLauncher.launch("image/*") },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = TextMuted, modifier = Modifier.size(48.dp))
+                        if (!emptyCoverUri.isNullOrBlank()) {
+                            AlbumArtImage(
+                                uri = emptyCoverUri,
+                                title = playlist?.name ?: "Playlist",
+                                artist = "Collection",
+                                size = 112.dp,
+                                shape = RoundedCornerShape(26.dp),
+                                iconSize = 40.dp
+                            )
+                        } else {
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = TextMuted, modifier = Modifier.size(48.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.PhotoCamera, "Set Cover", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
                     }
                     Spacer(Modifier.height(24.dp))
                     Text(
@@ -271,6 +395,7 @@ fun PlaylistDetailScreen(
                 // ── Stitch Screen 6 Album / Playlist Header ──────────────────────────
                 item {
                     val firstSong = localSongs.firstOrNull()
+                    val effectiveCoverUri = playlist?.coverImageUri?.takeIf { it.isNotBlank() } ?: firstSong?.thumbnailUrl
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -279,20 +404,46 @@ fun PlaylistDetailScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(88.dp)
+                                .size(92.dp)
+                                .aspectRatio(1f)
                                 .shadow(8.dp, RoundedCornerShape(20.dp), spotColor = Color(0x22000000))
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(Color(0xFF262C38)),
+                                .background(Color(0xFF262C38))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                                .clickable {
+                                    if (!playlist?.coverImageUri.isNullOrBlank()) {
+                                        showCoverOptionsMenu = true
+                                    } else {
+                                        galleryCoverLauncher.launch("image/*")
+                                    }
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             AlbumArtImage(
-                                uri = firstSong?.thumbnailUrl,
+                                uri = effectiveCoverUri,
                                 title = playlist?.name ?: "Playlist",
                                 artist = "Collection",
-                                size = 88.dp,
+                                size = 92.dp,
                                 shape = RoundedCornerShape(20.dp),
                                 iconSize = 34.dp
                             )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(5.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.62f))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhotoCamera,
+                                    contentDescription = "Change Cover",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                         }
 
                         Spacer(Modifier.width(16.dp))

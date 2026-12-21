@@ -52,6 +52,7 @@ fun NowPlayingScreen(
     isPlaying: Boolean,
     isBuffering: Boolean = false,
     positionState: State<Long>,
+    bufferedPositionState: State<Long> = remember { mutableLongStateOf(0L) },
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
     onPreviousClick: () -> Unit,
@@ -70,6 +71,7 @@ fun NowPlayingScreen(
     canDownload: Boolean = true,
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
+    downloadProgress: Float? = null,
     onDownloadClick: () -> Unit = {},
     onRemoveDownloadClick: () -> Unit = {},
     onExportAudioFileClick: (String) -> Unit = {},
@@ -96,6 +98,7 @@ fun NowPlayingScreen(
     val duration = durationMs.coerceAtLeast(0L)
 
     val positionMs = positionState.value
+    val bufferedPositionMs = bufferedPositionState.value.coerceAtLeast(positionMs)
 
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val isTabletLayout = configuration.screenWidthDp >= 600 ||
@@ -202,11 +205,19 @@ fun NowPlayingScreen(
                 artUri = artUri,
                 durationMs = duration,
                 positionMs = positionMs,
+                bufferedPositionMs = bufferedPositionMs,
                 isPlaying = isPlaying,
                 isBuffering = isBuffering,
                 isFavorite = isFavorite,
                 isShuffleOn = isShuffleOn,
                 repeatMode = repeatMode,
+                canDownload = hasSong && canDownload,
+                isDownloaded = isDownloaded,
+                isDownloading = isDownloading,
+                downloadProgress = downloadProgress,
+                onDownloadClick = {
+                    if (isDownloaded) showRemoveConfirm = true else if (!isDownloading) onDownloadClick()
+                },
                 queue = queue,
                 onPlayPauseClick = onPlayPauseClick,
                 onNextClick = onNextClick,
@@ -229,11 +240,19 @@ fun NowPlayingScreen(
                 artUri = artUri,
                 durationMs = duration,
                 positionMs = positionMs,
+                bufferedPositionMs = bufferedPositionMs,
                 isPlaying = isPlaying,
                 isBuffering = isBuffering,
                 isFavorite = isFavorite,
                 isShuffleEnabled = isShuffleOn,
                 repeatMode = repeatMode,
+                canDownload = hasSong && canDownload,
+                isDownloaded = isDownloaded,
+                isDownloading = isDownloading,
+                downloadProgress = downloadProgress,
+                onDownloadClick = {
+                    if (isDownloaded) showRemoveConfirm = true else if (!isDownloading) onDownloadClick()
+                },
                 onPlayPause = onPlayPauseClick,
                 onPrevious = onPreviousClick,
                 onNext = onNextClick,
@@ -270,6 +289,7 @@ fun NowPlayingScreen(
                 isPlaying = isPlaying,
                 isBuffering = isBuffering,
                 positionState = positionState,
+                bufferedPositionState = bufferedPositionState,
                 onPlayPauseClick = onPlayPauseClick,
                 onNextClick = onNextClick,
                 onPreviousClick = onPreviousClick,
@@ -288,6 +308,7 @@ fun NowPlayingScreen(
                 canDownload = canDownload,
                 isDownloaded = isDownloaded,
                 isDownloading = isDownloading,
+                downloadProgress = downloadProgress,
                 onDownloadClick = onDownloadClick,
                 onRemoveDownloadClick = onRemoveDownloadClick,
                 onExportAudioFileClick = onExportAudioFileClick,
@@ -328,11 +349,19 @@ fun NowPlayingScreen(
                                 )
                             },
                             leadingIcon = {
-                                Icon(
-                                    if (isDownloaded) Icons.Filled.CheckCircle else Icons.Filled.Download,
-                                    null,
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
+                                if (isDownloading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(
+                                        if (isDownloaded) Icons.Filled.CheckCircle else Icons.Filled.Download,
+                                        null,
+                                        tint = if (isDownloaded) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             },
                             onClick = {
                                 showMoreSheet = false

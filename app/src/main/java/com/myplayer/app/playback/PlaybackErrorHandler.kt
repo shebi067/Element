@@ -80,10 +80,13 @@ class PlaybackErrorHandler internal constructor(
         val ctx = context ?: return true
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return false
-        // ponytail: same as PlaybackSourceResolver — null during Doze != offline
-        val network = cm.activeNetwork ?: return true
-        val caps = cm.getNetworkCapabilities(network) ?: return true
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        return hasTransport && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     fun getErrorType(error: PlaybackException, isOnline: Boolean = false): PlaybackErrorType {
@@ -106,7 +109,7 @@ class PlaybackErrorHandler internal constructor(
     fun classifyError(error: PlaybackException, isOnline: Boolean = false): String {
         return when {
             !isNetworkAvailable() ->
-                "No internet connection. Please check your network."
+                "No internet connection"
 
             error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
                 if (isOnline) "Audio stream expired or server rejected request."
@@ -116,8 +119,9 @@ class PlaybackErrorHandler internal constructor(
                 "Connection timed out while loading audio stream."
 
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
-                if (isOnline) "Network error while streaming audio. Stream server could not be reached."
-                else "No internet connection."
+                if (!isNetworkAvailable()) "No internet connection"
+                else if (isOnline) "Network error while streaming audio. Stream server could not be reached."
+                else "No internet connection"
 
             error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
                 "Local or downloaded file not found."
@@ -131,7 +135,8 @@ class PlaybackErrorHandler internal constructor(
                 "Corrupt audio stream format."
 
             else ->
-                if (isOnline) userErrorMessage("Couldn't play this online stream. Please try again.", error.message ?: error.errorCodeName)
+                if (!isNetworkAvailable()) "No internet connection"
+                else if (isOnline) userErrorMessage("Couldn't play this online stream. Please try again.", error.message ?: error.errorCodeName)
                 else userErrorMessage("Unable to play this audio track.", error.message ?: error.errorCodeName)
         }
     }
@@ -145,6 +150,13 @@ class PlaybackErrorHandler internal constructor(
         Log.w("PlaybackErrorHandler", "Player error: ${error.errorCodeName} (code=${error.errorCode}) isOnline=$isOnline")
         val userMessage = classifyError(error, isOnline)
         val errorType = getErrorType(error, isOnline)
+
+        if (errorType == PlaybackErrorType.NETWORK_UNAVAILABLE || !isNetworkAvailable()) {
+            retryJob?.cancel()
+            retryJob = null
+            _playbackError.value = "No internet connection"
+            return "No internet connection"
+        }
 
         val isNetworkOrStreamError = isOnline && (
             errorType == PlaybackErrorType.STREAM_EXPIRED ||

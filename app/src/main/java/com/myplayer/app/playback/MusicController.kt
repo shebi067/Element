@@ -102,6 +102,7 @@ class MusicController @Inject constructor(
     val isBuffering: StateFlow<Boolean> = playbackStateManager.isBuffering
     val playbackError: StateFlow<String?> = playbackErrorHandler.playbackError
     val currentPosition: StateFlow<Long> = playbackStateManager.currentPosition
+    val bufferedPosition: StateFlow<Long> = playbackStateManager.bufferedPosition
     val currentDuration: StateFlow<Long> = playbackStateManager.currentDuration
     val isShuffleOn: StateFlow<Boolean> = playbackStateManager.isShuffleOn
     val repeatMode: StateFlow<Int> = playbackStateManager.repeatMode
@@ -402,7 +403,9 @@ class MusicController @Inject constructor(
             savedRepeat
         }
         controller.repeatMode = effectiveSavedRepeat
-        controller.shuffleModeEnabled = savedShuffle
+        // Always keep ExoPlayer's internal shuffleModeEnabled = false so _songQueue / _playbackQueue
+        // is the single source of truth for playback order and Queue UI sync!
+        controller.shuffleModeEnabled = false
         playbackStateManager.updateRepeatMode(savedRepeat)
         playbackStateManager.updateShuffle(savedShuffle)
         updateCurrentSong()
@@ -806,7 +809,9 @@ class MusicController @Inject constructor(
                 if (ctrl != null && ctrl.isConnected) {
                     if (Looper.myLooper() == Looper.getMainLooper()) {
                         val pos = ctrl.currentPosition.coerceAtLeast(0L)
+                        val buf = ctrl.bufferedPosition.coerceAtLeast(pos)
                         playbackStateManager.updatePosition(pos)
+                        playbackStateManager.updateBufferedPosition(buf)
                         val nowMs = android.os.SystemClock.elapsedRealtime()
                         if (nowMs - lastPersistedPosRealtimeMs >= 3000L) {
                             lastPersistedPosRealtimeMs = nowMs
@@ -820,8 +825,10 @@ class MusicController @Inject constructor(
                         withContext(Dispatchers.Main) {
                             val c = mediaController
                             if (c != null && c.isConnected) {
-                                val pos = c.currentPosition
+                                val pos = c.currentPosition.coerceAtLeast(0L)
+                                val buf = c.bufferedPosition.coerceAtLeast(pos)
                                 playbackStateManager.updatePosition(pos)
+                                playbackStateManager.updateBufferedPosition(buf)
                                 val dur = c.duration
                                 if (dur > 0L) {
                                     playbackStateManager.updateDuration(dur)
@@ -1102,15 +1109,27 @@ class MusicController @Inject constructor(
         }
 
         Log.d("MusicController", "[QUEUE_CREATED] size=${safeSongs.size} startIndex=$clampedIndex firstId=${safeSongs.firstOrNull()?.id}")
-        originalUnshuffledQueue = null
         userQueuedUpNextCount = 0
+        val activeSongs: List<SongEntity>
+        val activeStartIndex: Int
+        if (playbackStateManager.isShuffleOn.value && safeSongs.size > 1) {
+            originalUnshuffledQueue = safeSongs
+            val selected = safeSongs[clampedIndex]
+            val others = safeSongs.filterIndexed { i, _ -> i != clampedIndex }.shuffled()
+            activeSongs = listOf(selected) + others
+            activeStartIndex = 0
+        } else {
+            originalUnshuffledQueue = null
+            activeSongs = safeSongs
+            activeStartIndex = clampedIndex
+        }
         _songQueue.clear()
-        _songQueue.addAll(safeSongs)
+        _songQueue.addAll(activeSongs)
         _playbackQueue.value = _songQueue.toList()
-        currentQueueIndex = clampedIndex
+        currentQueueIndex = activeStartIndex
         persistQueueSnapshot()
 
-        val rawTarget = safeSongs[clampedIndex]
+        val rawTarget = activeSongs[activeStartIndex]
         val resolvedTargetArt = resolveOfflineArtworkUri(rawTarget)
         val targetSong = if (!resolvedTargetArt.isNullOrBlank() && rawTarget.albumArt != resolvedTargetArt) {
             rawTarget.copy(albumArt = resolvedTargetArt)
@@ -1132,8 +1151,9 @@ class MusicController @Inject constructor(
         }
         playbackStateManager.updateCurrentSong(targetSong)
         playbackStateManager.updatePosition(resumePositionMs.coerceAtLeast(0L))
+        playbackStateManager.updateBufferedPosition(resumePositionMs.coerceAtLeast(0L))
 
-        val requests = safeSongs.map { song ->
+        val requests = activeSongs.map { song ->
             val isLocalFile = song.path.startsWith("/") || song.path.startsWith("content://") || song.path.startsWith("file://")
             PlayRequest(
                 songId = song.id,
@@ -1145,7 +1165,7 @@ class MusicController @Inject constructor(
             )
         }
 
-        playbackRouter.play(scope, this, requests, clampedIndex)
+        playbackRouter.play(scope, this, requests, activeStartIndex)
     }
 
     /**
@@ -1246,13 +1266,24 @@ class MusicController @Inject constructor(
             return
         }
 
-        originalUnshuffledQueue = null
         userQueuedUpNextCount = 0
+        val activeOnlineSongs: List<SongEntity>
+        val activeStartIndex: Int
+        if (playbackStateManager.isShuffleOn.value && syntheticSongs.size > 1) {
+            originalUnshuffledQueue = syntheticSongs
+            val others = syntheticSongs.filterIndexed { i, _ -> i != clampedIndex }.shuffled()
+            activeOnlineSongs = listOf(selectedSynthetic) + others
+            activeStartIndex = 0
+        } else {
+            originalUnshuffledQueue = null
+            activeOnlineSongs = syntheticSongs
+            activeStartIndex = clampedIndex
+        }
         _songQueue.clear()
-        _songQueue.addAll(syntheticSongs)
+        _songQueue.addAll(activeOnlineSongs)
         _playbackQueue.value = _songQueue.toList()
 
-        playOnlineQueueIndex(clampedIndex)
+        playOnlineQueueIndex(activeStartIndex)
     }
 
     /**
@@ -1286,9 +1317,18 @@ class MusicController @Inject constructor(
             }
         if (tail.isEmpty()) return
 
-        _songQueue.clear()
-        _songQueue.addAll(kept)
-        _songQueue.addAll(tail)
+        if (playbackStateManager.isShuffleOn.value) {
+            val baseOriginal = originalUnshuffledQueue ?: kept
+            val baseIds = baseOriginal.map { it.videoId ?: it.id }.toSet()
+            originalUnshuffledQueue = baseOriginal + tail.filter { (it.videoId ?: it.id) !in baseIds }
+            _songQueue.clear()
+            _songQueue.addAll(kept)
+            _songQueue.addAll(tail.shuffled())
+        } else {
+            _songQueue.clear()
+            _songQueue.addAll(kept)
+            _songQueue.addAll(tail)
+        }
         _playbackQueue.value = _songQueue.toList()
         persistQueueSnapshot()
     }
@@ -1320,6 +1360,7 @@ class MusicController @Inject constructor(
         }
         if (!audioFeatureManagers.shouldKeepOutgoingPlayingOnResolve) {
             playbackStateManager.updatePosition(resumePositionMs.coerceAtLeast(0L))
+            playbackStateManager.updateBufferedPosition(resumePositionMs.coerceAtLeast(0L))
             playbackStateManager.updateDuration(targetEntity.duration)
         }
 
@@ -1555,46 +1596,135 @@ class MusicController @Inject constructor(
 
     // ── Shuffle & Repeat ──────────────────────────────────────────────────────
 
+    fun isNetworkAvailable(): Boolean = playbackSourceResolver.isNetworkAvailable()
+
+    /**
+     * Synchronizes ExoPlayer's internal MediaItem playlist with `_songQueue` (around the currently
+     * playing track without interrupting audio) when playing a multi-item pure local queue,
+     * keeping ExoPlayer's internal shuffleModeEnabled = false so playback & Queue UI match 100%.
+     */
+    private fun syncExoPlayerQueueWithSongQueue() {
+        runOnApplicationThread { controller ->
+            controller.shuffleModeEnabled = false
+            if (controller.mediaItemCount <= 1) return@runOnApplicationThread
+
+            val queueSnapshot = synchronized(_songQueue) { _songQueue.toList() }
+            if (queueSnapshot.isEmpty()) return@runOnApplicationThread
+            val allLocal = queueSnapshot.all { isLocalFilePath(it.path) }
+
+            val curCtrlIdx = controller.currentMediaItemIndex
+            if (curCtrlIdx !in 0 until controller.mediaItemCount) return@runOnApplicationThread
+
+            // Isolate the actively playing MediaItem at index 0 without stopping playback
+            if (curCtrlIdx + 1 < controller.mediaItemCount) {
+                controller.removeMediaItems(curCtrlIdx + 1, controller.mediaItemCount)
+            }
+            if (curCtrlIdx > 0) {
+                controller.removeMediaItems(0, curCtrlIdx)
+            }
+
+            if (!allLocal) return@runOnApplicationThread
+
+            val activeMediaId = controller.currentMediaItem?.mediaId.orEmpty()
+            val targetCurIdx = queueSnapshot.indexOfFirst {
+                activeMediaId.isNotBlank() && (it.id == activeMediaId || it.videoId == activeMediaId)
+            }.takeIf { it != -1 } ?: currentQueueIndex.coerceIn(0, queueSnapshot.lastIndex)
+
+            if (targetCurIdx > 0) {
+                val beforeItems = queueSnapshot.subList(0, targetCurIdx).map { s ->
+                    mediaItemFactory.createMediaItem(
+                        songId = s.id,
+                        path = s.path,
+                        title = s.title,
+                        artist = s.artist,
+                        albumArt = s.albumArt
+                    )
+                }
+                controller.addMediaItems(0, beforeItems)
+            }
+            if (targetCurIdx + 1 < queueSnapshot.size) {
+                val afterItems = queueSnapshot.subList(targetCurIdx + 1, queueSnapshot.size).map { s ->
+                    mediaItemFactory.createMediaItem(
+                        songId = s.id,
+                        path = s.path,
+                        title = s.title,
+                        artist = s.artist,
+                        albumArt = s.albumArt
+                    )
+                }
+                controller.addMediaItems(controller.mediaItemCount, afterItems)
+            }
+        }
+    }
+
     fun setShuffleEnabled(enabled: Boolean) {
-        val wasEnabled = playbackStateManager.isShuffleOn.value
         playbackStateManager.updateShuffle(enabled)
         saveShuffleMode(enabled)
 
-        val currentMediaId = mediaController?.currentMediaItem?.mediaId ?: ""
-        if (enabled && _songQueue.size > 1 && (!wasEnabled || originalUnshuffledQueue == null)) {
-            if (originalUnshuffledQueue == null) {
-                originalUnshuffledQueue = _songQueue.toList()
-            }
-            val curIdx = _songQueue.indexOfFirst {
-                currentMediaId.isNotBlank() && (it.id == currentMediaId || it.videoId == currentMediaId)
-            }.takeIf { it != -1 } ?: currentQueueIndex.coerceIn(0, _songQueue.lastIndex)
-            val currentSong = _songQueue[curIdx]
-            val others = _songQueue.filterIndexed { i, _ -> i != curIdx }.shuffled()
-            _songQueue.clear()
-            _songQueue.add(currentSong)
-            _songQueue.addAll(others)
-            currentQueueIndex = 0
-            _playbackQueue.value = _songQueue.toList()
-            persistQueueSnapshot()
-        } else if (!enabled && originalUnshuffledQueue != null) {
-            val currentSong = _songQueue.firstOrNull {
-                currentMediaId.isNotBlank() && (it.id == currentMediaId || it.videoId == currentMediaId)
-            } ?: _songQueue.getOrNull(currentQueueIndex)
-            val restored = originalUnshuffledQueue!!
-            _songQueue.clear()
-            _songQueue.addAll(restored)
-            val restoredIdx = if (currentSong != null) {
-                _songQueue.indexOfFirst {
-                    it.id == currentSong.id || (currentSong.videoId != null && it.videoId == currentSong.videoId)
-                }.takeIf { it != -1 } ?: 0
-            } else 0
-            currentQueueIndex = restoredIdx
-            _playbackQueue.value = _songQueue.toList()
-            originalUnshuffledQueue = null
-            persistQueueSnapshot()
+        val currentMediaId = if (Looper.myLooper() == Looper.getMainLooper()) {
+            mediaController?.currentMediaItem?.mediaId.orEmpty()
+        } else {
+            (playbackStateManager.currentSong.value?.id
+                ?: playbackStateManager.currentOnlineSong.value?.videoId).orEmpty()
         }
 
-        runOnApplicationThread { it.shuffleModeEnabled = enabled }
+        synchronized(_songQueue) {
+            if (enabled && _songQueue.size > 1) {
+                if (originalUnshuffledQueue == null) {
+                    originalUnshuffledQueue = _songQueue.toList()
+                }
+                val curIdx = _songQueue.indexOfFirst {
+                    currentMediaId.isNotBlank() && (it.id == currentMediaId || it.videoId == currentMediaId)
+                }.takeIf { it != -1 } ?: currentQueueIndex.coerceIn(0, _songQueue.lastIndex)
+
+                val currentSong = _songQueue[curIdx]
+                // Keep any explicitly user-queued "Up Next" tracks right after currentSong, shuffle the rest
+                val upNextEndExclusive = (curIdx + 1 + userQueuedUpNextCount).coerceAtMost(_songQueue.size)
+                val pinnedUpNext = if (upNextEndExclusive > curIdx + 1) {
+                    _songQueue.subList(curIdx + 1, upNextEndExclusive).toList()
+                } else {
+                    emptyList()
+                }
+                val pinnedIndices = (curIdx until upNextEndExclusive).toSet()
+                val others = _songQueue.filterIndexed { i, _ -> i !in pinnedIndices }.shuffled()
+
+                _songQueue.clear()
+                _songQueue.add(currentSong)
+                _songQueue.addAll(pinnedUpNext)
+                _songQueue.addAll(others)
+                currentQueueIndex = 0
+                playbackHistory.clear()
+                _playbackQueue.value = _songQueue.toList()
+                persistQueueSnapshot()
+            } else if (!enabled) {
+                val savedOriginal = originalUnshuffledQueue
+                if (savedOriginal != null && savedOriginal.isNotEmpty()) {
+                    val currentSong = _songQueue.firstOrNull {
+                        currentMediaId.isNotBlank() && (it.id == currentMediaId || it.videoId == currentMediaId)
+                    } ?: _songQueue.getOrNull(currentQueueIndex)
+
+                    // Preserve any songs added to the queue while shuffle was enabled
+                    val savedIds = savedOriginal.map { it.id }.toSet()
+                    val addedWhileShuffled = _songQueue.filter { it.id !in savedIds }
+                    val restored = savedOriginal + addedWhileShuffled
+
+                    _songQueue.clear()
+                    _songQueue.addAll(restored)
+                    val restoredIdx = if (currentSong != null) {
+                        _songQueue.indexOfFirst {
+                            it.id == currentSong.id || (currentSong.videoId != null && it.videoId == currentSong.videoId)
+                        }.takeIf { it != -1 } ?: 0
+                    } else 0
+                    currentQueueIndex = restoredIdx
+                    playbackHistory.clear()
+                    _playbackQueue.value = _songQueue.toList()
+                    originalUnshuffledQueue = null
+                    persistQueueSnapshot()
+                }
+            }
+        }
+
+        syncExoPlayerQueueWithSongQueue()
     }
 
     fun setRepeatMode(mode: Int) {
@@ -1633,6 +1763,7 @@ class MusicController @Inject constructor(
                 }
                 val initialPosMs = pendingResumeSeekMs.takeIf { it > 0L } ?: C.TIME_UNSET
                 pendingResumeSeekMs = 0L
+                controller.shuffleModeEnabled = false
                 controller.repeatMode = effectiveExoRepeat
                 controller.setMediaItems(mediaItems, startIndex, initialPosMs)
                 controller.prepare()
@@ -1795,6 +1926,7 @@ class MusicController @Inject constructor(
             playbackStateManager.updatePlayingState(false)
             playbackStateManager.updateMachineState(PlaybackMachineState.STOPPED)
             playbackStateManager.updatePosition(0L)
+            playbackStateManager.updateBufferedPosition(0L)
             playbackStateManager.updateDuration(0L)
             playbackStateManager.updateCurrentSong(null)
             playbackStateManager.updateCurrentOnlineSong(null)
@@ -1825,6 +1957,7 @@ class MusicController @Inject constructor(
         playbackStateManager.updatePlayingState(false)
         if (pendingResumeSeekMs <= 0L) {
             playbackStateManager.updatePosition(0L)
+            playbackStateManager.updateBufferedPosition(0L)
         }
         playbackStateManager.updateMachineState(PlaybackMachineState.BUFFERING)
     }
@@ -2066,7 +2199,11 @@ class MusicController @Inject constructor(
         synchronized(_songQueue) {
             if (index in _songQueue.indices) {
                 val curIdx = currentQueueIndex
+            val removed = _songQueue[index]
                 _songQueue.removeAt(index)
+                originalUnshuffledQueue = originalUnshuffledQueue?.filterNot {
+                    it.id == removed.id || (removed.videoId != null && it.videoId == removed.videoId)
+                }
                 if (index < curIdx) {
                     currentQueueIndex = (curIdx - 1).coerceAtLeast(0)
                 } else if (index > curIdx && index <= curIdx + userQueuedUpNextCount) {

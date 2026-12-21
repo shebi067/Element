@@ -79,11 +79,17 @@ fun NowPlayingVisual(
     artUri: String?,
     durationMs: Long,
     positionMs: Long,
+    bufferedPositionMs: Long = 0L,
     isPlaying: Boolean,
     isBuffering: Boolean = false,
     isFavorite: Boolean = false,
     isShuffleEnabled: Boolean = false,
     repeatMode: Int = 0,
+    canDownload: Boolean = false,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
+    downloadProgress: Float? = null,
+    onDownloadClick: () -> Unit = {},
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -99,9 +105,16 @@ fun NowPlayingVisual(
     val hasValidDuration = durationMs > 0L
     var isDraggingProgress by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    val latestOnNext by rememberUpdatedState(onNext)
+    val latestOnPrevious by rememberUpdatedState(onPrevious)
 
     val rawProgress = if (hasValidDuration) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val rawBufferedProgress = if (hasValidDuration) {
+        (bufferedPositionMs.coerceAtLeast(positionMs).toFloat() / durationMs.toFloat()).coerceIn(rawProgress, 1f)
     } else {
         0f
     }
@@ -111,6 +124,11 @@ fun NowPlayingVisual(
         targetValue = displayProgress,
         animationSpec = spring(stiffness = 260f),
         label = "radialProgress"
+    )
+    val animatedBufferedProgress by animateFloatAsState(
+        targetValue = rawBufferedProgress.coerceAtLeast(displayProgress),
+        animationSpec = spring(stiffness = 180f),
+        label = "radialBufferedProgress"
     )
 
     val isDark = ThemeState.isDarkMode
@@ -219,12 +237,51 @@ fun NowPlayingVisual(
                 }
             }
 
-            // Cinematic Gradient Overlay (blends artwork smoothly into background)
+            // Cinematic Gradient Overlay (blends artwork smoothly into background) + Calibrated Horizontal Track Swipe
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.70f)
+                    .fillMaxHeight(0.62f)
                     .align(Alignment.TopCenter)
+                    .pointerInput(Unit) {
+                        val thresholdPx = 76.dp.toPx()
+                        var totalDragX = 0f
+                        var triggered = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                totalDragX = 0f
+                                triggered = false
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                if (!triggered) {
+                                    totalDragX += dragAmount
+                                }
+                            },
+                            onDragEnd = {
+                                if (!triggered) {
+                                    when {
+                                        // Swipe Left -> Strictly Next Song
+                                        totalDragX <= -thresholdPx -> {
+                                            triggered = true
+                                            latestOnNext()
+                                        }
+                                        // Swipe Right -> Strictly Previous Song
+                                        totalDragX >= thresholdPx -> {
+                                            triggered = true
+                                            latestOnPrevious()
+                                        }
+                                    }
+                                }
+                                totalDragX = 0f
+                                triggered = false
+                            },
+                            onDragCancel = {
+                                totalDragX = 0f
+                                triggered = false
+                            }
+                        )
+                    }
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
@@ -281,26 +338,89 @@ fun NowPlayingVisual(
                     )
                 }
 
-                // Circular Options Button
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(topBtnBg)
-                        .border(BorderStroke(1.dp, topBtnBorder), CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = ripple(color = controlPrimary),
-                            onClick = onOptions
-                        ),
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreHoriz,
-                        contentDescription = "Options",
-                        tint = topBtnTint,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    if (canDownload) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(topBtnBg)
+                                .border(
+                                    BorderStroke(
+                                        1.dp,
+                                        if (isDownloaded) Color(0xFF4CAF50).copy(alpha = 0.55f) else topBtnBorder
+                                    ),
+                                    CircleShape
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = ripple(color = controlPrimary),
+                                    onClick = onDownloadClick
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isDownloading -> {
+                                    if (downloadProgress != null && downloadProgress > 0.03f) {
+                                        CircularProgressIndicator(
+                                            progress = { downloadProgress },
+                                            modifier = Modifier.size(22.dp),
+                                            color = topBtnTint,
+                                            trackColor = topBtnTint.copy(alpha = 0.22f),
+                                            strokeWidth = 2.4.dp
+                                        )
+                                    } else {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            color = topBtnTint,
+                                            strokeWidth = 2.4.dp
+                                        )
+                                    }
+                                }
+                                isDownloaded -> {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Downloaded",
+                                        tint = Color(0xFF4ADE80),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = "Download",
+                                        tint = topBtnTint,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Circular Options Button
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(topBtnBg)
+                            .border(BorderStroke(1.dp, topBtnBorder), CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(color = controlPrimary),
+                                onClick = onOptions
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreHoriz,
+                            contentDescription = "Options",
+                            tint = topBtnTint,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
 
@@ -493,6 +613,24 @@ fun NowPlayingVisual(
                         size = Size(radius * 2f, radius * 2f),
                         style = Stroke(width = strokeW, cap = StrokeCap.Round)
                     )
+
+                    // C2. YT Music Style Buffered Progress Arc (semi-transparent red/white secondary tint)
+                    if (animatedBufferedProgress > animatedProgress + 0.005f) {
+                        val bufferedTint = if (isDark) {
+                            Color(0xFFFF6B7A).copy(alpha = 0.44f)
+                        } else {
+                            Color(0xFFE53935).copy(alpha = 0.34f)
+                        }
+                        drawArc(
+                            color = bufferedTint,
+                            startAngle = startAngle,
+                            sweepAngle = sweepAngle * animatedBufferedProgress,
+                            useCenter = false,
+                            topLeft = Offset(cx - radius, cy - radius),
+                            size = Size(radius * 2f, radius * 2f),
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                        )
+                    }
 
                     // D. Active Played Arc Track on the Dome Circle Border
                     drawArc(

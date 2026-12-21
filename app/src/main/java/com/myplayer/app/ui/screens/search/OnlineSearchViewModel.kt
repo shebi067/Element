@@ -191,6 +191,16 @@ class OnlineSearchViewModel @Inject constructor(
      */
     fun playSongFromSearch(song: OnlineSong, contextSongs: List<OnlineSong> = emptyList()) {
         viewModelScope.launch {
+            val localDl = withContext(Dispatchers.IO) { downloadedSongDao.getById(song.videoId) }
+            if (localDl != null && java.io.File(localDl.localPath).exists()) {
+                musicController.playDownloadedSong(localDl)
+                return@launch
+            }
+            if (!musicController.isNetworkAvailable()) {
+                _errorMessage.value = "No internet connection"
+                musicController.setCustomError("No internet connection")
+                return@launch
+            }
             _isLoadingStream.value = song.videoId
             try {
                 // Record in played history
@@ -225,13 +235,21 @@ class OnlineSearchViewModel @Inject constructor(
                         extendQueueWithRadio(song, emptyList())
                     }
                 } else {
-                    _errorMessage.value = "Could not resolve stream URL for '${song.title}'"
+                    _errorMessage.value = if (!musicController.isNetworkAvailable()) {
+                        "No internet connection"
+                    } else {
+                        "Could not resolve stream URL for '${song.title}'"
+                    }
                 }
             } catch (e: com.myplayer.app.data.online.YouTubeStreamBlockedException) {
                 _errorMessage.value = com.myplayer.app.playback.userErrorMessage("This track isn't available right now.", e)
             } catch (e: Exception) {
                 Log.e("OnlineSearchViewModel", "Stream failed", e)
-                _errorMessage.value = com.myplayer.app.playback.userErrorMessage("Couldn't play this song. Please try again.", e)
+                _errorMessage.value = if (!musicController.isNetworkAvailable()) {
+                    "No internet connection"
+                } else {
+                    com.myplayer.app.playback.userErrorMessage("Couldn't play this song. Please try again.", e)
+                }
             } finally {
                 _isLoadingStream.value = null
             }
@@ -269,6 +287,10 @@ class OnlineSearchViewModel @Inject constructor(
             if (downloadRepository.isDownloaded(song.videoId)) {
                 Log.i("DOWNLOAD_DEBUG", "Already downloaded, skipping")
                 _errorMessage.value = "Already available offline"
+                return@launch
+            }
+            if (!musicController.isNetworkAvailable()) {
+                _errorMessage.value = "No internet connection"
                 return@launch
             }
 

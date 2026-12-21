@@ -158,24 +158,34 @@ class OnDeviceMusicAiModel @Inject constructor(
         val existing = loadHistoryEntries().associateBy { it.videoId }.toMutableMap()
         var changed = false
 
-        songs.take(30).forEach { s ->
-            val cleanId = (s.videoId ?: s.id).removePrefix("online://").trim()
-            if (cleanId.isNotBlank() && s.title.isNotBlank() && !existing.containsKey(cleanId)) {
+        songs.take(45).forEachIndexed { idx, s ->
+            val cleanId = (s.videoId ?: s.id).removePrefix("online://").removePrefix("spotify:").trim()
+            if (cleanId.isNotBlank() && s.title.isNotBlank()) {
                 val isFav = favoriteIds.contains(s.id) || (s.videoId != null && favoriteIds.contains(s.videoId))
-                val baseReward = 0.6f + (s.playCount.coerceAtMost(10) * 0.25f) + (if (isFav) 1.2f else 0f)
-                val vec = embedSong(s.title, s.artist, s.duration)
-                for (i in 0 until DIM) {
-                    globalUserVector[i] += 0.10f * baseReward * vec[i]
+                val recencyBonus = ((45 - idx).coerceAtLeast(1) / 45f) * 0.45f
+                val baseReward = 0.65f + (s.playCount.coerceAtMost(15) * 0.28f) + (if (isFav) 1.25f else 0f) + recencyBonus
+                val existingEntry = existing[cleanId]
+                if (existingEntry == null) {
+                    val vec = embedSong(s.title, s.artist, s.duration)
+                    for (i in 0 until DIM) {
+                        globalUserVector[i] += 0.10f * baseReward * vec[i]
+                    }
+                    existing[cleanId] = PatternEntry(
+                        videoId = cleanId,
+                        title = s.title,
+                        artist = s.artist,
+                        durationMs = s.duration,
+                        score = baseReward,
+                        timestamp = s.dateAdded.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                    changed = true
+                } else if (baseReward > existingEntry.score + 0.35f) {
+                    existing[cleanId] = existingEntry.copy(
+                        score = maxOf(existingEntry.score, baseReward),
+                        timestamp = maxOf(existingEntry.timestamp, s.dateAdded)
+                    )
+                    changed = true
                 }
-                existing[cleanId] = PatternEntry(
-                    videoId = cleanId,
-                    title = s.title,
-                    artist = s.artist,
-                    durationMs = s.duration,
-                    score = baseReward,
-                    timestamp = s.dateAdded.takeIf { it > 0L } ?: System.currentTimeMillis()
-                )
-                changed = true
             }
         }
 
@@ -306,61 +316,96 @@ class OnDeviceMusicAiModel @Inject constructor(
         val chosenGenres = getSelectedGenres().toList()
         val chosenArtists = getSelectedArtists().toList()
 
+        // Rolling anti-repetition memory: tracks recently surfaced Quick Picks top items
+        val recentlySurfacedIds = loadRecentlySurfacedIds()
+
+        // Blend recent listening history (fast exponential recency) AND most-played favorites (high score)
+        val recencySorted = entries.filter { it.score > 0f }.sortedByDescending { it.timestamp }
+        val mostPlayedSorted = entries.filter { it.score > 0f }.sortedByDescending { it.score }
+
         val rankedEntries = entries.sortedByDescending { e ->
             val ageHours = ((now - e.timestamp).coerceAtLeast(0L) / (1000.0 * 3600.0))
-            val recency = exp(-ageHours / 96.0).coerceIn(0.30, 1.0)
+            val recency = exp(-ageHours / 72.0).coerceIn(0.28, 1.0)
             val isSpotifySeed = !e.videoId.matches(youtubeIdRegex)
-            e.score * recency * (if (isSpotifySeed) 1.35 else 1.0)
+            e.score * (0.55 + 0.45 * recency) * (if (isSpotifySeed) 1.30 else 1.0)
         }
 
-        val topSeeds = rankedEntries
-            .map { it.videoId }
-            .filter { it.matches(youtubeIdRegex) }
-            .distinct()
-            .take(2)
+        // Diverse radio seeds: 1 from very recent listens + 1 from most played + 1 rotating seed
+        val recentYtSeeds = recencySorted.map { it.videoId }.filter { it.matches(youtubeIdRegex) }.distinct()
+        val mostPlayedYtSeeds = mostPlayedSorted.map { it.videoId }.filter { it.matches(youtubeIdRegex) }.distinct()
+        val rotatingPool = (recentYtSeeds.take(6) + mostPlayedYtSeeds.take(6)).distinct()
+        val topSeeds = buildList {
+            recentYtSeeds.firstOrNull()?.let { add(it) }
+            mostPlayedYtSeeds.firstOrNull { it !in this }?.let { add(it) }
+            rotatingPool.filter { it !in this }.shuffled().take(2).forEach { add(it) }
+        }.take(3)
 
         val topSpotifyTracks = rankedEntries
             .filter { !it.videoId.matches(youtubeIdRegex) && it.title.isNotBlank() }
             .distinctBy { "${it.title.lowercase().trim()}_${it.artist.lowercase().trim()}" }
-            .take(6)
+            .shuffled()
+            .take(5)
 
         val artistScores = mutableMapOf<String, Double>()
-        // Give user's explicitly selected artists the highest base affinity!
-        chosenArtists.forEach { art -> artistScores[art] = 12.0 }
-        rankedEntries.forEach { e ->
-            if (e.score <= 0f) return@forEach
+        chosenArtists.forEach { art -> artistScores[art] = 10.5 }
+        rankedEntries.forEachIndexed { rankIdx, e ->
+            if (e.score <= 0f) return@forEachIndexed
+            val recencyBoost = if (rankIdx < 8) 1.35 else 1.0
             e.artist.split(",", "&", "feat.", "ft.", "|", "/")
                 .map { it.replace(Regex("(?i)-\\s*topic"), "").trim() }
                 .filter { it.length >= 2 && !it.equals("Unknown Artist", true) }
                 .forEachIndexed { idx, art ->
-                    val w = if (idx == 0) e.score.toDouble() else e.score * 0.5
+                    val w = (if (idx == 0) e.score.toDouble() else e.score * 0.5) * recencyBoost
                     artistScores[art] = (artistScores[art] ?: 0.0) + w
                 }
         }
 
-        // Mix user-selected artists (shuffled for fresh variety every refresh) + learned top artists
-        val queryArtists = (chosenArtists.shuffled().take(4) + artistScores.entries.sortedByDescending { it.value }.map { it.key })
-            .distinct()
+        // Infer mood/genre keywords from recent & most-played song titles + time of day
+        val inferredMoods = inferListeningMoodKeywords(recencySorted.take(12) + mostPlayedSorted.take(8), chosenGenres)
+        val timeMoodHint = when (currentTimeSlot()) {
+            0 -> "fresh morning vibe"
+            1 -> "upbeat groove"
+            2 -> "evening chill hits"
+            else -> "late night vibe"
+        }
+
+        // Rotate between top learned artists and user-chosen artists so top queries don't return identical tracks
+        val learnedTopArtists = artistScores.entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(10)
+            .shuffled()
+        val queryArtists = (learnedTopArtists.take(3) + chosenArtists.shuffled().take(3))
+            .distinctBy { it.lowercase() }
             .take(5)
 
-        // Build Language + Genre discovery queries from user's explicit selection
+        // Build varied Language + Genre/Mood discovery queries
+        val queryTemplates = listOf("essential mix", "similar vibe songs", "popular tracks", "trending hits", timeMoodHint)
         val tasteDiscoveryQueries = buildList {
-            if (chosenLanguages.isNotEmpty() && chosenGenres.isNotEmpty()) {
+            val activeGenres = (chosenGenres + inferredMoods).distinct().shuffled()
+            if (chosenLanguages.isNotEmpty() && activeGenres.isNotEmpty()) {
                 chosenLanguages.shuffled().take(2).forEach { lang ->
-                    chosenGenres.shuffled().take(2).forEach { genre ->
-                        add("Best $lang $genre songs hits")
+                    activeGenres.take(2).forEach { genre ->
+                        add("$lang $genre ${queryTemplates.random()}")
                     }
                 }
             } else if (chosenLanguages.isNotEmpty()) {
                 chosenLanguages.shuffled().take(3).forEach { lang ->
-                    add("Top $lang trending songs")
+                    add("$lang ${inferredMoods.firstOrNull() ?: timeMoodHint} songs")
                 }
-            } else if (chosenGenres.isNotEmpty()) {
-                chosenGenres.shuffled().take(3).forEach { genre ->
-                    add("Top $genre songs hits")
+            } else if (activeGenres.isNotEmpty()) {
+                activeGenres.take(3).forEach { genre ->
+                    add("$genre ${queryTemplates.random()}")
                 }
             }
-        }.take(4)
+            // Add a similar-to-recent-track mood query for organic discovery
+            recencySorted.take(4).shuffled().firstOrNull()?.let { recentTrack ->
+                val cleanArt = recentTrack.artist.split(",", "&", "feat.").first().trim()
+                if (cleanArt.isNotBlank()) {
+                    add("Songs like ${recentTrack.title} $cleanArt")
+                }
+            }
+        }.distinct().take(4)
 
         val candidatePool = java.util.concurrent.ConcurrentHashMap<String, OnlineSong>()
         val graphBonusMap = java.util.concurrent.ConcurrentHashMap<String, Float>()
@@ -373,62 +418,67 @@ class OnDeviceMusicAiModel @Inject constructor(
 
         // 0. Inject direct personalized YouTube Music recommendations (FEmusic_home / Liked / Next)
         val ytDirect = youtubePersonalizedSeeds
-        ytDirect.take(25).forEachIndexed { idx, ytSong ->
-            val bonus = (13.0f - idx * 0.25f).coerceAtLeast(6.0f)
+        ytDirect.shuffled().take(24).forEachIndexed { idx, ytSong ->
+            val bonus = (11.5f - idx * 0.22f).coerceAtLeast(5.5f)
             registerCandidate(ytSong, bonus)
         }
 
+        val artistQueryStyles = listOf("hit songs", "popular songs", "top tracks", "mix", "vibe songs")
         coroutineScope {
             val jobs = buildList {
-                // 1. User-Selected Artists + Learned Artists
+                // 1. Learned & User-Selected Artists with varied query phrasing to surface deeper cuts too
                 queryArtists.forEachIndexed { idx, artist ->
                     add(async {
                         try {
                             val isChosen = chosenArtists.any { it.equals(artist, ignoreCase = true) }
-                            val langHint = chosenLanguages.firstOrNull() ?: ""
-                            val q = if (isChosen) "$artist best songs" else "$artist $langHint songs".trim()
+                            val langHint = chosenLanguages.shuffled().firstOrNull() ?: ""
+                            val styleSuffix = artistQueryStyles.random()
+                            val q = if (isChosen) "$artist $styleSuffix" else "$artist $langHint $styleSuffix".trim()
                             val tracks = innertubeApi.search(q, filtered = true).songs
-                            val baseWeight = if (isChosen) 11.5f else (6.0f / (idx + 1))
-                            tracks.take(8).forEachIndexed { rankIdx, track ->
-                                registerCandidate(track, baseWeight * (1.0f - rankIdx * 0.06f))
+                            val baseWeight = if (isChosen) 9.8f else (7.8f - idx * 0.9f).coerceAtLeast(4.2f)
+                            tracks.take(10).forEachIndexed { rankIdx, track ->
+                                registerCandidate(track, baseWeight * (1.0f - rankIdx * 0.045f))
                             }
                         } catch (_: Exception) {}
                     })
                 }
 
-                // 2. User-Selected Language + Genre mixes
+                // 2. Language + Mood/Genre discovery mixes
                 tasteDiscoveryQueries.forEachIndexed { idx, query ->
                     add(async {
                         try {
                             val tracks = innertubeApi.search(query, filtered = true).songs
                             tracks.take(10).forEachIndexed { rankIdx, track ->
-                                registerCandidate(track, (9.0f - idx) * (1.0f - rankIdx * 0.05f))
+                                registerCandidate(track, (8.8f - idx * 0.8f) * (1.0f - rankIdx * 0.045f))
                             }
                         } catch (_: Exception) {}
                     })
                 }
 
-                // 3. Spotify-seeded tracks
+                // 3. Spotify-seeded tracks + their radio neighbors
                 topSpotifyTracks.forEachIndexed { idx, spEntry ->
                     add(async {
                         try {
                             val query = "${spEntry.title} ${spEntry.artist}".trim()
-                            val matchedSong = innertubeApi.search(query, filtered = true).songs.firstOrNull()
-                            if (matchedSong != null) {
-                                registerCandidate(matchedSong, (12.0f - idx).coerceAtLeast(5.0f))
+                            val matchedSongs = innertubeApi.search(query, filtered = true).songs
+                            matchedSongs.take(3).forEachIndexed { mIdx, matchedSong ->
+                                val w = if (mIdx == 0) (10.5f - idx).coerceAtLeast(5.0f) else 5.5f
+                                registerCandidate(matchedSong, w)
                             }
                         } catch (_: Exception) {}
                     })
                 }
 
-                // 4. Collaborative Radio on top played seeds
+                // 4. Collaborative Up-Next Radio on Recent + Most-Played + Rotating seeds (strongest YT Music similarity!)
                 topSeeds.forEachIndexed { idx, seedId ->
                     add(async {
                         try {
                             val radio = innertubeApi.getUpNext(seedId)
-                            val seedWeight = 6.5f / (idx + 1)
-                            radio.take(12).forEachIndexed { rankIdx, track ->
-                                registerCandidate(track, seedWeight * (1.0f - rankIdx / 16.0f))
+                            val seedWeight = (9.5f - idx * 1.4f).coerceAtLeast(5.5f)
+                            radio.take(16).forEachIndexed { rankIdx, track ->
+                                if (track.videoId != seedId) {
+                                    registerCandidate(track, seedWeight * (1.0f - rankIdx / 22.0f))
+                                }
                             }
                         } catch (_: Exception) {}
                     })
@@ -440,7 +490,7 @@ class OnDeviceMusicAiModel @Inject constructor(
         if (candidatePool.isEmpty()) {
             try {
                 val fallbackQuery = if (chosenLanguages.isNotEmpty()) {
-                    "Top ${chosenLanguages.first()} songs hits"
+                    "Top ${chosenLanguages.random()} songs hits"
                 } else {
                     "Trending Songs Hits"
                 }
@@ -450,58 +500,74 @@ class OnDeviceMusicAiModel @Inject constructor(
             } catch (_: Exception) {}
         }
 
-        val recentlyPlayedIds = entries.sortedByDescending { it.timestamp }.take(8).map { it.videoId }.toSet()
+        val veryRecentPlayedIds = recencySorted.take(12).map { it.videoId }.toSet()
+        val normalizedRecentTitles = recencySorted.take(8)
+            .map { normalizeTitleKey(it.title) }
+            .filter { it.length >= 4 }
+            .toSet()
 
         val scoredCandidates = candidatePool.values
+            .distinctBy { "${normalizeTitleKey(it.title)}_${primaryArtistKey(it.artist)}" }
             .map { cand ->
                 val neuralSim = predictAffinityScore(cand)
                 val graphScore = graphBonusMap[cand.videoId] ?: 0f
 
-                // Extra boost if candidate matches user's explicitly chosen artists
                 val matchesChosenArtist = chosenArtists.any {
-                    cand.artist.contains(it, ignoreCase = true) || cand.title.contains(it, ignoreCase = true)
+                    cand.artist.contains(it, ignoreCase = true)
                 }
-                val chosenArtistBoost = if (matchesChosenArtist) 6.5f else 0f
+                val chosenArtistBoost = if (matchesChosenArtist) 4.2f else 0f
 
                 var learnedArtistBoost = 0f
                 for ((art, w) in artistScores) {
                     if (cand.artist.contains(art, ignoreCase = true)) {
-                        learnedArtistBoost += (ln(w + 1.0) * 1.2).toFloat()
+                        learnedArtistBoost += (ln(w + 1.0) * 1.25).toFloat()
                     }
                 }
-                learnedArtistBoost = learnedArtistBoost.coerceAtMost(3.5f)
+                learnedArtistBoost = learnedArtistBoost.coerceAtMost(4.5f)
 
-                var totalScore = (neuralSim * 8.0f) + graphScore + chosenArtistBoost + learnedArtistBoost
-                if (cand.videoId in recentlyPlayedIds) {
-                    totalScore *= 0.25f
+                val moodMatchBoost = if (inferredMoods.any { cand.title.contains(it, ignoreCase = true) }) 1.6f else 0f
+                // Subtle exploration jitter (+/- 6%) so tied scores naturally rotate across refreshes
+                val explorationJitter = (kotlin.random.Random.nextFloat() - 0.5f) * 1.25f
+
+                var totalScore = (neuralSim * 8.5f) + graphScore + chosenArtistBoost + learnedArtistBoost + moodMatchBoost + explorationJitter
+
+                // Anti-repetition penalties: prevent the same played or previously-top-surfaced tracks from sticking at #1
+                if (cand.videoId in veryRecentPlayedIds || normalizeTitleKey(cand.title) in normalizedRecentTitles) {
+                    totalScore *= 0.22f
+                } else if (cand.videoId in recentlySurfacedIds) {
+                    totalScore *= 0.38f
                 }
                 cand to totalScore
             }
             .sortedByDescending { it.second }
 
-        // Diversify: Max 2 songs per primary artist so the feed stays rich & varied!
-        val diversified = mutableListOf<OnlineSong>()
+        // Strict Two-Tier Diversity:
+        // - Top 12 Quick Picks: MAX 1 song per primary artist (zero back-to-back / repeated artist clutter at the top!)
+        // - Overall feed: MAX 2 songs per primary artist
+        val topTier = mutableListOf<OnlineSong>()
+        val secondTier = mutableListOf<OnlineSong>()
         val overflow = mutableListOf<OnlineSong>()
         val artistCount = mutableMapOf<String, Int>()
 
         for ((cand, _) in scoredCandidates) {
-            val primaryArtist = cand.artist
-                .split(",", "&", "feat.", "ft.", "|", "/")
-                .firstOrNull()
-                ?.replace(Regex("(?i)-\\s*topic"), "")
-                ?.trim()
-                ?.lowercase() ?: cand.artist.lowercase()
-
+            val primaryArtist = primaryArtistKey(cand.artist)
             val count = artistCount[primaryArtist] ?: 0
-            if (count < 2) {
-                diversified.add(cand)
-                artistCount[primaryArtist] = count + 1
-            } else {
-                overflow.add(cand)
+            when {
+                count == 0 && topTier.size < 14 -> {
+                    topTier.add(cand)
+                    artistCount[primaryArtist] = 1
+                }
+                count < 2 -> {
+                    secondTier.add(cand)
+                    artistCount[primaryArtist] = count + 1
+                }
+                else -> {
+                    overflow.add(cand)
+                }
             }
         }
 
-        val finalRanked = (diversified + overflow)
+        val finalRanked = (topTier + secondTier + overflow)
             .take(limit)
             .map { online ->
                 RecommendationSong(
@@ -515,6 +581,7 @@ class OnDeviceMusicAiModel @Inject constructor(
             }
 
         if (finalRanked.isNotEmpty()) {
+            saveRecentlySurfacedIds(finalRanked.take(14).map { it.videoId })
             cachedRecos = finalRanked
             lastRecoTimeMs = System.currentTimeMillis()
         }
@@ -833,5 +900,57 @@ class OnDeviceMusicAiModel @Inject constructor(
                 "${it.videoId}\t${it.title.replace(Regex("[\t\r\n]"), " ")}\t${it.artist.replace(Regex("[\t\r\n]"), " ")}\t${it.durationMs}\t${"%.2f".format(Locale.US, it.score)}\t${it.timestamp}"
             }
         prefs.edit().putString("pattern_entries", capped).apply()
+    }
+
+    private fun primaryArtistKey(artist: String): String =
+        artist.split(",", "&", "feat.", "ft.", "|", "/")
+            .firstOrNull()
+            ?.replace(Regex("(?i)-\\s*topic"), "")
+            ?.trim()
+            ?.lowercase()
+            .orEmpty()
+            .ifBlank { artist.lowercase().trim() }
+
+    private fun normalizeTitleKey(title: String): String =
+        title.lowercase()
+            .replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
+            .replace(Regex("(?i)\\b(official|video|audio|lyrical|lyrics|full|song|hd|4k|remix|unplugged|lofi|slowed|reverb)\\b"), " ")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun inferListeningMoodKeywords(entries: List<PatternEntry>, chosenGenres: List<String>): List<String> {
+        val moodBuckets = mapOf(
+            "lofi chill" to listOf("lofi", "lo-fi", "chill", "slowed", "reverb", "unplugged", "acoustic"),
+            "hip hop" to listOf("rap", "hip hop", "drill", "cypher", "freestyle", "beats", "banger", "gang", "flow"),
+            "romantic" to listOf("love", "ishq", "dil", "pyaar", "mohabbat", "sajna", "mahi", "heart", "tere"),
+            "sad soulful" to listOf("sad", "broken", "judai", "yaad", "alone", "rona", "dard", "bewafa"),
+            "party dance" to listOf("party", "dance", "club", "dj", "remix", "nach", "bhangra", "beat"),
+            "workout energy" to listOf("gym", "power", "hustle", "beast", "legend", "fire", "goat")
+        )
+        val joined = entries.joinToString(" ") { "${it.title} ${it.artist}" }.lowercase()
+        val matched = moodBuckets.entries
+            .map { (mood, tokens) -> mood to tokens.count { joined.contains(it) } }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(2)
+        return (matched + chosenGenres.take(2)).distinct()
+    }
+
+    private fun loadRecentlySurfacedIds(): Set<String> {
+        val raw = prefs.getString("recent_surfaced_quick_picks", "").orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").filter { it.isNotBlank() }.toSet()
+    }
+
+    private fun saveRecentlySurfacedIds(newTopIds: List<String>) {
+        if (newTopIds.isEmpty()) return
+        val existing = prefs.getString("recent_surfaced_quick_picks", "").orEmpty()
+            .split(",")
+            .filter { it.isNotBlank() }
+        // Rolling window of last 28 surfaced top IDs so older tracks can return naturally after 2-3 rotations
+        val merged = (newTopIds + existing).distinct().take(28)
+        prefs.edit().putString("recent_surfaced_quick_picks", merged.joinToString(",")).apply()
     }
 }

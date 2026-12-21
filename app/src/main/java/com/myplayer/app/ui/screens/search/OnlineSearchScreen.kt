@@ -85,9 +85,12 @@ fun OnlineSearchScreen(
                 onPlaySongs = { songs, startIndex ->
                     val target = songs.getOrNull(startIndex) ?: songs.firstOrNull()
                     if (target != null) {
+                        val canPlay = downloadedIds.contains(target.videoId) || viewModel.musicController.isNetworkAvailable()
                         viewModel.playSongFromSearch(target, songs)
-                        selectedGenreOrMood = null
-                        onNavigateToNowPlaying()
+                        if (canPlay) {
+                            selectedGenreOrMood = null
+                            onNavigateToNowPlaying()
+                        }
                     }
                 }
             )
@@ -231,8 +234,11 @@ fun OnlineSearchScreen(
                 playedHistory = playedHistory,
                 searches = recentSearches,
                 onPlayHistorySong = { song ->
+                    val canPlay = downloadedIds.contains(song.id) || viewModel.musicController.isNetworkAvailable()
                     viewModel.playHistorySong(song)
-                    onNavigateToNowPlaying()
+                    if (canPlay) {
+                        onNavigateToNowPlaying()
+                    }
                 },
                 onDeleteHistorySong = { id -> viewModel.deletePlayedHistoryItem(id) },
                 onClearHistory = { viewModel.clearPlayedHistory() },
@@ -248,8 +254,11 @@ fun OnlineSearchScreen(
                 isLoadingStream = isLoadingStream,
                 downloadProgress = downloadProgress,
                 onPlayClick = { song, contextSongs ->
+                    val canPlay = downloadedIds.contains(song.videoId) || viewModel.musicController.isNetworkAvailable()
                     viewModel.playSongFromSearch(song, contextSongs)
-                    onNavigateToNowPlaying()
+                    if (canPlay) {
+                        onNavigateToNowPlaying()
+                    }
                 },
                 onDownloadClick = { song -> viewModel.downloadSong(song) },
                 onExportFileClick = { song, fmt -> viewModel.exportSongAsFile(song, fmt) },

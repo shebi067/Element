@@ -40,6 +40,7 @@ class MainViewModel @Inject constructor(
     val isPlaying = musicController.isPlaying
     val isBuffering = musicController.isBuffering
     val currentPosition = musicController.currentPosition
+    val bufferedPosition = musicController.bufferedPosition
     val currentDuration = musicController.currentDuration
     val sleepTimerRemainingSeconds = musicController.sleepTimerRemainingSeconds
     val isShuffleOn = musicController.isShuffleOn
@@ -50,7 +51,30 @@ class MainViewModel @Inject constructor(
     fun clearPlaybackError() = musicController.clearPlaybackError()
 
     fun playSong(song: com.myplayer.app.data.repository.PlayableSong) = musicController.playSong(song)
-    fun playPlaylist(songs: List<com.myplayer.app.data.repository.PlayableSong>, startIndex: Int) = musicController.playPlaylist(songs, startIndex)
+    fun playPlaylist(songs: List<com.myplayer.app.data.repository.PlayableSong>, startIndex: Int): Boolean {
+        if (songs.isEmpty()) return false
+        val clamped = startIndex.coerceIn(0, songs.lastIndex)
+        val target = songs[clamped]
+        if (!musicController.isNetworkAvailable()) {
+            val dlSet = downloadedIds.value
+            val isOfflineReady = when (target) {
+                is PlayableSong.Downloaded -> true
+                is PlayableSong.Local -> !target.entity.path.startsWith("online://") ||
+                    dlSet.contains(target.entity.id) ||
+                    (target.entity.videoId != null && dlSet.contains(target.entity.videoId))
+                is PlayableSong.Online -> {
+                    val clean = target.id.removePrefix("online://").removePrefix("spotify:").trim()
+                    dlSet.contains(target.id) || (clean.isNotBlank() && dlSet.contains(clean))
+                }
+            }
+            if (!isOfflineReady) {
+                musicController.setCustomError("No internet connection")
+                return false
+            }
+        }
+        musicController.playPlaylist(songs, clamped)
+        return true
+    }
     fun playQueueIndex(index: Int) = musicController.playQueueIndex(index)
     fun removeFromQueue(index: Int) = musicController.removeFromQueue(index)
     fun moveQueueItem(from: Int, to: Int) = musicController.moveQueueItem(from, to)
@@ -90,10 +114,10 @@ class MainViewModel @Inject constructor(
     // ── Downloads ───────────────────────────────────────────────────────────
     val downloadedIds: StateFlow<Set<String>> = downloadRepository.getAllDownloads()
         .map { downloads -> downloads.map { it.id }.toSet() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
-    // videoId currently being resolved/queued for download
-    private val _resolvingDownloadId = MutableStateFlow<String?>(null)
+    // videoIds currently being resolved/queued for download (stores both raw/Spotify & resolved YouTube IDs)
+    private val _resolvingDownloadIds = MutableStateFlow<Set<String>>(emptySet())
 
     private val _downloadError = MutableStateFlow<String?>(null)
     val downloadError: StateFlow<String?> = _downloadError.asStateFlow()
@@ -156,11 +180,40 @@ class MainViewModel @Inject constructor(
     /** True while the current online song's download is being resolved or is in progress. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val isCurrentSongDownloading: StateFlow<Boolean> =
-        combine(currentOnlineSong, currentSong, downloadRepository.downloadProgress, _resolvingDownloadId) { online, local, progress, resolving ->
-            val track = getDownloadableTrack(online, local, downloadedIds.value)
-            val id = track?.videoId ?: ""
-            id.isNotEmpty() && (resolving == id || progress.containsKey(id))
+        combine(
+            currentOnlineSong,
+            currentSong,
+            downloadedIds,
+            downloadRepository.downloadProgress,
+            _resolvingDownloadIds
+        ) { online, local, dlIds, progress, resolvingSet ->
+            val track = getDownloadableTrack(online, local, dlIds)
+            val id = track?.videoId.orEmpty()
+            val cleanId = id.removePrefix("online://").removePrefix("spotify:").trim()
+            if (id.isEmpty() || dlIds.contains(id) || (cleanId.isNotEmpty() && dlIds.contains(cleanId))) {
+                false
+            } else {
+                resolvingSet.contains(id) ||
+                    (cleanId.isNotEmpty() && resolvingSet.contains(cleanId)) ||
+                    progress.containsKey(id) ||
+                    (cleanId.isNotEmpty() && progress.containsKey(cleanId))
+            }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** Determinate download progress (0f..1f) when actively transferring bytes, or null while resolving. */
+    val currentSongDownloadProgress: StateFlow<Float?> =
+        combine(
+            currentOnlineSong,
+            currentSong,
+            downloadedIds,
+            downloadRepository.downloadProgress
+        ) { online, local, dlIds, progress ->
+            val track = getDownloadableTrack(online, local, dlIds)
+            val id = track?.videoId.orEmpty()
+            val cleanId = id.removePrefix("online://").removePrefix("spotify:").trim()
+            val pct = progress[id] ?: if (cleanId.isNotEmpty()) progress[cleanId] else null
+            pct?.let { (it / 100f).coerceIn(0f, 1f) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val youtubeIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
 
@@ -200,13 +253,22 @@ class MainViewModel @Inject constructor(
         }
 
         // Case 2 — Already downloading (prevent duplicate jobs)
-        if (_resolvingDownloadId.value == song.videoId || downloadRepository.isDownloading(rawId)) {
+        if (_resolvingDownloadIds.value.contains(song.videoId) ||
+            _resolvingDownloadIds.value.contains(rawId) ||
+            downloadRepository.isDownloading(rawId)
+        ) {
             Log.i("MainViewModel", "[DOWNLOAD] Song '$rawId' is already downloading, skipping duplicate")
             return
         }
 
+        if (!musicController.isNetworkAvailable()) {
+            _downloadError.value = "No internet connection"
+            return
+        }
+
         _downloadError.value = null
-        _resolvingDownloadId.value = song.videoId
+        val trackedKeys = mutableSetOf(song.videoId, rawId)
+        _resolvingDownloadIds.update { it + trackedKeys }
 
         viewModelScope.launch {
             try {
@@ -233,11 +295,18 @@ class MainViewModel @Inject constructor(
                 }
 
                 if (realYtId.isNullOrBlank()) {
-                    val msg = "Download failed: could not match song on YouTube"
+                    val msg = if (!musicController.isNetworkAvailable()) {
+                        "No internet connection"
+                    } else {
+                        "Download failed: could not match song on YouTube"
+                    }
                     Log.e("MainViewModel", "[DOWNLOAD] $msg for '${song.title}' ($rawId)")
                     _downloadError.value = msg
                     return@launch
                 }
+
+                trackedKeys.add(realYtId)
+                _resolvingDownloadIds.update { it + realYtId }
 
                 if (downloadedIds.value.contains(realYtId) || downloadRepository.isDownloaded(realYtId)) {
                     _downloadError.value = "Already downloaded and available offline"
@@ -255,7 +324,11 @@ class MainViewModel @Inject constructor(
                 }
 
                 if (streamUrl.isNullOrBlank()) {
-                    val msg = "Download failed: no valid media URL"
+                    val msg = if (!musicController.isNetworkAvailable()) {
+                        "No internet connection"
+                    } else {
+                        "Download failed: no valid media URL"
+                    }
                     Log.e("MainViewModel", "[DOWNLOAD] $msg for '${song.title}' ($realYtId)")
                     _downloadError.value = msg
                     return@launch
@@ -279,13 +352,15 @@ class MainViewModel @Inject constructor(
                 Log.e("MainViewModel", "[DOWNLOAD] $msg for '${song.title}' ($rawId)", e)
                 _downloadError.value = msg
             } catch (e: Exception) {
-                val msg = com.myplayer.app.playback.userErrorMessage("Download failed. Please try again.", e)
+                val msg = if (!musicController.isNetworkAvailable()) {
+                    "No internet connection"
+                } else {
+                    com.myplayer.app.playback.userErrorMessage("Download failed. Please try again.", e)
+                }
                 Log.e("MainViewModel", "[DOWNLOAD] $msg for '${song.title}' ($rawId)", e)
                 _downloadError.value = msg
             } finally {
-                if (_resolvingDownloadId.value == song.videoId) {
-                    _resolvingDownloadId.value = null
-                }
+                _resolvingDownloadIds.update { it - trackedKeys }
             }
         }
     }

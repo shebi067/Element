@@ -1,8 +1,22 @@
 package com.myplayer.app.ui.screens.main
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
@@ -69,21 +83,24 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
     // Keeping currentPosition isolated prevents 500ms whole-screen recomposition passes
     // (Scaffold, NavHost, HomeScreen, FloatingNavBar).
 
-    // Surface one-shot playback errors (e.g. a downloaded file that is no longer on disk).
+    // Surface one-shot playback & offline errors cleanly at the bottom via styled Liquid Glass Snackbar
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
     val playbackError by viewModel.playbackError.collectAsStateWithLifecycle()
     LaunchedEffect(playbackError) {
-        playbackError?.let {
-            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+        playbackError?.let { msg ->
             viewModel.clearPlaybackError()
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
         }
     }
 
     val downloadError by viewModel.downloadError.collectAsStateWithLifecycle()
     LaunchedEffect(downloadError) {
-        downloadError?.let {
-            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+        downloadError?.let { msg ->
             viewModel.clearDownloadError()
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
         }
     }
 
@@ -189,6 +206,44 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
             .nestedScroll(chromeScroll),
         containerColor = androidx.compose.material3.MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = if (showNav) 12.dp else 20.dp)
+            ) { data ->
+                val isOfflineMsg = data.visuals.message.contains("No internet connection", ignoreCase = true)
+                val glassBg = if (isOfflineMsg) Color(0xEB220B10) else Color(0xEB161820)
+                val borderCol = if (isOfflineMsg) Color(0x99FF4D5A) else Color.White.copy(alpha = 0.16f)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = glassBg,
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, borderCol, RoundedCornerShape(18.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isOfflineMsg) Icons.Filled.CloudOff else Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = if (isOfflineMsg) Color(0xFFFF5E6C) else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = data.visuals.message,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+            }
+        },
         bottomBar = {
             if (showNav) {
                 val miniSong = currentSong?.let {
@@ -322,8 +377,9 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
                         navController.navigate("playlist_detail/$playlistId") { launchSingleTop = true }
                     },
                     onPlaySong = { songs, index ->
-                        viewModel.playPlaylist(songs, index)
-                        navController.navigate(Screen.NowPlaying.route) { launchSingleTop = true }
+                        if (viewModel.playPlaylist(songs, index)) {
+                            navController.navigate(Screen.NowPlaying.route) { launchSingleTop = true }
+                        }
                     },
                     onNavigateToSettings = {
                         navigateToBottomTab(Screen.Settings.route)
@@ -343,8 +399,9 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
                     playlistId = playlistId,
                     onBack = { navController.popBackStack() },
                     onPlaySong = { songs: List<com.myplayer.app.data.repository.PlayableSong>, index: Int ->
-                        viewModel.playPlaylist(songs, index)
-                        navController.navigate(Screen.NowPlaying.route) { launchSingleTop = true }
+                        if (viewModel.playPlaylist(songs, index)) {
+                            navController.navigate(Screen.NowPlaying.route) { launchSingleTop = true }
+                        }
                     }
                 )
             }
@@ -383,16 +440,20 @@ fun MainScreen(viewModel: MainViewModel = hiltViewModel()) {
                 val canDownload by viewModel.isCurrentSongOnline.collectAsStateWithLifecycle()
                 val isDownloaded by viewModel.isCurrentSongDownloaded.collectAsStateWithLifecycle()
                 val isDownloading by viewModel.isCurrentSongDownloading.collectAsStateWithLifecycle()
+                val downloadProgress by viewModel.currentSongDownloadProgress.collectAsStateWithLifecycle()
                 val currentAudioQuality by viewModel.currentAudioQuality.collectAsStateWithLifecycle()
                 val positionState = viewModel.currentPosition.collectAsStateWithLifecycle()
+                val bufferedPositionState = viewModel.bufferedPosition.collectAsStateWithLifecycle()
                 val queue by viewModel.playbackQueue.collectAsStateWithLifecycle()
                 val isBuffering by viewModel.isBuffering.collectAsStateWithLifecycle()
                 NowPlayingScreen(
                     myplayerState = myplayerState,
                     isBuffering = isBuffering,
+                    bufferedPositionState = bufferedPositionState,
                     canDownload = canDownload,
                     isDownloaded = isDownloaded,
                     isDownloading = isDownloading,
+                    downloadProgress = downloadProgress,
                     onDownloadClick = { viewModel.downloadCurrentSong() },
                     onRemoveDownloadClick = { viewModel.removeCurrentSongDownload() },
                     onExportAudioFileClick = { fmt -> viewModel.exportCurrentSongAsFile(fmt) },

@@ -47,24 +47,24 @@ object WhatsNewRepository {
 
     fun getCurrentFeatures(): List<WhatsNewFeature> = listOf(
         WhatsNewFeature(
-            icon = Icons.Filled.Explore,
-            title = "Explore Moods & Genres + Personalized Taste Mix",
-            description = "Browse multi-section Mood & Genre carousels blended 50/50 with your music taste and Bollywood/Indian mixes, with dedicated covers and zero duplicate song thumbnails."
+            icon = Icons.Filled.LinearScale,
+            title = "YT Music Style Buffering Bar & Download Spinner",
+            description = "Live buffered progress tint on the player seek bar, circular loading spinner on the top Download button with checkmark completion, and clean offline handling."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.GraphicEq,
-            title = "Direct Manual Skips & Crossfade Stability Fix",
-            description = "Crossfade now runs strictly on automatic end-of-track transitions so manual Next/Previous skips and song taps switch instantly without double-skipping."
+            icon = Icons.Filled.Shuffle,
+            title = "Instant Shuffle Queue Sync & Calibrated Swipes",
+            description = "Toggling Shuffle immediately syncs the Queue list UI with actual playback order, and calibrated Left/Right player swipes switch Next/Previous accurately."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.Lyrics,
-            title = "Offline Artwork & Synced Lyrics Fix",
-            description = "Offline downloads and MP3/M4A exports reliably save album posters and .lrc lyrics—including custom SAF folders—and backfill older downloads."
+            icon = Icons.Filled.AddPhotoAlternate,
+            title = "Custom 1:1 Gallery Playlist Covers",
+            description = "Pick any photo from your gallery, crop to a 1:1 square cover inside Element, and display it across your playlists permanently."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.Speed,
-            title = "Lighter APK & Cleaner Release Errors",
-            description = "Trimmed unused code and assets to slim down the app (~18.2 MB release APK) and replaced developer trace text with clear user-friendly messages."
+            icon = Icons.Filled.AutoAwesome,
+            title = "Smarter & More Diverse Quick Picks",
+            description = "Upgraded Quick Picks recommendations powered by recent history, most-played tracks, mood matching, and anti-repeat artist diversity."
         )
     )
 }

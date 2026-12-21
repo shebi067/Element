@@ -41,6 +41,9 @@ class PlaybackStateManager @Inject constructor() {
     private val _currentPosition = MutableStateFlow(0L)
     val currentPosition: StateFlow<Long> = _currentPosition.asStateFlow()
 
+    private val _bufferedPosition = MutableStateFlow(0L)
+    val bufferedPosition: StateFlow<Long> = _bufferedPosition.asStateFlow()
+
     private val _currentDuration = MutableStateFlow(0L)
     val currentDuration: StateFlow<Long> = _currentDuration.asStateFlow()
 
@@ -96,6 +99,10 @@ class PlaybackStateManager @Inject constructor() {
 
     fun updatePosition(pos: Long) {
         _currentPosition.value = pos
+    }
+
+    fun updateBufferedPosition(pos: Long) {
+        _bufferedPosition.value = pos.coerceAtLeast(0L)
     }
 
     fun updateDuration(duration: Long) {

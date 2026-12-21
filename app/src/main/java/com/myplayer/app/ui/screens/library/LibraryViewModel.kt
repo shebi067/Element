@@ -272,6 +272,10 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { repository.renamePlaylist(playlistId, newName) }
     }
 
+    fun updatePlaylistCover(playlistId: Long, coverUri: String?) {
+        viewModelScope.launch { repository.updatePlaylistCover(playlistId, coverUri) }
+    }
+
     fun addSongToPlaylist(playlistId: Long, song: PlayableSong) {
         viewModelScope.launch { 
             repository.addSongToPlaylist(playlistId, song, 0)

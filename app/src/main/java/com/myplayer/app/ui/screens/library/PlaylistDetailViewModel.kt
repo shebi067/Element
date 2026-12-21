@@ -182,6 +182,14 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
+    fun updatePlaylistCover(coverUri: String?) {
+        val pid = _playlistId.value
+        if (pid <= 0L) return
+        viewModelScope.launch {
+            repository.updatePlaylistCover(pid, coverUri)
+        }
+    }
+
     fun addSong(song: PlayableSong) {
         viewModelScope.launch {
             val currentCount = songs.value.size

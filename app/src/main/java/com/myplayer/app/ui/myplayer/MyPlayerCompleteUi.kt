@@ -8151,6 +8151,7 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
     positionState: State<Long>,
+    bufferedPositionState: State<Long> = remember { mutableLongStateOf(0L) },
 
 
 
@@ -8223,6 +8224,7 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
     isDownloading: Boolean = false,
+    downloadProgress: Float? = null,
 
 
 
@@ -8279,6 +8281,7 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
     val positionMs = positionState.value.coerceAtLeast(0L)
+    val bufferedPositionMs = bufferedPositionState.value.coerceAtLeast(positionMs)
 
 
 
@@ -8295,6 +8298,12 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
     }
+    val bufferedProgress = (bufferedPositionMs.toFloat() / safeDuration.toFloat()).let {
+        if (it.isNaN() || it.isInfinite()) progress else it.coerceIn(progress, 1f)
+    }
+    val latestOnNext by rememberUpdatedState(onNextClick)
+    val latestOnPrevious by rememberUpdatedState(onPreviousClick)
+    val latestOnBack by rememberUpdatedState(onBackClick)
 
 
 
@@ -8707,29 +8716,19 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
                             leadingIcon = {
-
-
-
-                                Icon(
-
-
-
-                                    if (isDownloaded) Icons.Filled.CheckCircle else Icons.Filled.Download,
-
-
-
-                                    contentDescription = null,
-
-
-
-                                    tint = NeonLimePrimary
-
-
-
-                                )
-
-
-
+                                if (isDownloading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = NeonLimePrimary,
+                                        strokeWidth = 2.2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        if (isDownloaded) Icons.Filled.CheckCircle else Icons.Filled.Download,
+                                        contentDescription = null,
+                                        tint = if (isDownloaded) Color(0xFF4ADE80) else NeonLimePrimary
+                                    )
+                                }
                             },
 
 
@@ -9183,8 +9182,8 @@ fun MyPlayerMultiStyleNowPlayingScreen(
                         val currentPlayingIndex = remember(queue, title, artist) {
                             queue.indexOfFirst { it.title == title && it.artist == artist }
                         }
-                        LaunchedEffect(showQueueBottomSheet) {
-                            if (showQueueBottomSheet && currentPlayingIndex > 0) {
+                        LaunchedEffect(showQueueBottomSheet, isShuffleOn, queue.size) {
+                            if (showQueueBottomSheet && currentPlayingIndex >= 0) {
                                 queueListState.scrollToItem((currentPlayingIndex - 1).coerceAtLeast(0))
                             }
                         }
@@ -9414,6 +9413,7 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
                 positionMs = positionMs,
+                bufferedPositionMs = bufferedPositionMs,
 
 
 
@@ -9432,6 +9432,13 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
                 repeatMode = repeatMode,
+                canDownload = hasSong && canDownload,
+                isDownloaded = isDownloaded,
+                isDownloading = isDownloading,
+                downloadProgress = downloadProgress,
+                onDownloadClick = {
+                    if (isDownloaded) showRemoveConfirm = true else if (!isDownloading) onDownloadClick()
+                },
 
 
 
@@ -9538,9 +9545,6 @@ fun MyPlayerMultiStyleNowPlayingScreen(
                 // ── STYLE 2: MYPLAYER DEFAULT STYLE (01:10 - 01:13, 01:39) ─────────────
 
         PlayerStyleMode.DEFAULT -> {
-            var swipeCurrentX by remember { mutableFloatStateOf(0f) }
-            var swipeCurrentY by remember { mutableFloatStateOf(0f) }
-
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -9553,38 +9557,11 @@ fun MyPlayerMultiStyleNowPlayingScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight(0.60f)
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    swipeCurrentX = 0f
-                                    swipeCurrentY = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    swipeCurrentX += dragAmount.x
-                                    swipeCurrentY += dragAmount.y
-                                },
-                                onDragEnd = {
-                                    if (kotlin.math.abs(swipeCurrentY) > kotlin.math.abs(swipeCurrentX)) {
-                                        if (swipeCurrentY > 70f) {
-                                            onBackClick()
-                                        }
-                                    } else {
-                                        if (swipeCurrentX < -70f) {
-                                            onNextClick()
-                                        } else if (swipeCurrentX > 70f) {
-                                            onPreviousClick()
-                                        }
-                                    }
-                                    swipeCurrentX = 0f
-                                    swipeCurrentY = 0f
-                                },
-                                onDragCancel = {
-                                    swipeCurrentX = 0f
-                                    swipeCurrentY = 0f
-                                }
-                            )
-                        }
+                        .calibratedPlayerTrackSwipe(
+                            onSwipeLeftNext = { latestOnNext() },
+                            onSwipeRightPrevious = { latestOnPrevious() },
+                            onSwipeDownDismiss = { latestOnBack() }
+                        )
                 ) {
 
 
@@ -9722,41 +9699,22 @@ fun MyPlayerMultiStyleNowPlayingScreen(
                     Spacer(Modifier.weight(1f))
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-
-
-
-                        MyPlayerCircleIconButton(
-
-
-
-                            icon = if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download,
-
-
-
-                            onClick = { if (isDownloaded) showRemoveConfirm = true else onDownloadClick() }
-
-
-
-                        )
-
-
+                        if (hasSong && canDownload) {
+                            MyPlayerTopDownloadButton(
+                                isDownloaded = isDownloaded,
+                                isDownloading = isDownloading,
+                                downloadProgress = downloadProgress,
+                                tint = onBg,
+                                onClick = {
+                                    if (isDownloaded) showRemoveConfirm = true else if (!isDownloading) onDownloadClick()
+                                }
+                            )
+                        }
 
                         MyPlayerCircleIconButton(
-
-
-
                             icon = Icons.Default.MoreVert,
-
-
-
                             onClick = { showOptionsMenu = true }
-
-
-
                         )
-
-
-
                     }
 
 
@@ -9965,60 +9923,17 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-
-
-
-
-
-
-                    Slider(
-
-
-
-                        value = progress,
-
-
-
-                        onValueChange = { onSeek((it * safeDuration).toLong()) },
-
-
-
-                        colors = SliderDefaults.colors(
-
-
-
-                            thumbColor = onBg,
-
-
-
-                            activeTrackColor = onBg,
-
-
-
-                            inactiveTrackColor = onBg.copy(alpha = 0.22f)
-
-
-
-                        )
-
-
-
+                    YtMusicBufferedSlider(
+                        progress = progress,
+                        bufferedProgress = bufferedProgress,
+                        onBg = onBg,
+                        isDarkPlayer = isDarkPlayer,
+                        onValueChange = { onSeek((it * safeDuration).toLong()) }
                     )
 
-
-
                     Row(
-
-
-
                         modifier = Modifier.fillMaxWidth(),
-
-
-
                         horizontalArrangement = Arrangement.SpaceBetween
-
-
-
                     ) {
 
 
@@ -10392,106 +10307,48 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
 
-                // Top Bar: Back Button on Left and Options on Right
-
-
-
+                // Top Bar: Back Button on Left and Download + Options on Right
                 Row(
-
-
-
                     modifier = Modifier
-
-
-
                         .fillMaxWidth()
-
-
-
                         .statusBarsPadding()
-
-
-
                         .padding(horizontal = 20.dp, vertical = 12.dp),
-
-
-
                     horizontalArrangement = Arrangement.SpaceBetween,
-
-
-
                     verticalAlignment = Alignment.CenterVertically
-
-
-
                 ) {
-
-
-
                     MyPlayerCircleIconButton(
-
-
-
                         icon = Icons.Default.KeyboardArrowDown,
-
-
-
                         onClick = onBackClick
-
-
-
                     )
-
-
-
-                    MyPlayerCircleIconButton(
-
-
-
-                        icon = Icons.Default.MoreVert,
-
-
-
-                        onClick = { showOptionsMenu = true }
-
-
-
-                    )
-
-
-
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasSong && canDownload) {
+                            MyPlayerTopDownloadButton(
+                                isDownloaded = isDownloaded,
+                                isDownloading = isDownloading,
+                                downloadProgress = downloadProgress,
+                                tint = onBg,
+                                onClick = {
+                                    if (isDownloaded) showRemoveConfirm = true else if (!isDownloading) onDownloadClick()
+                                }
+                            )
+                        }
+                        MyPlayerCircleIconButton(
+                            icon = Icons.Default.MoreVert,
+                            onClick = { showOptionsMenu = true }
+                        )
+                    }
                 }
 
-
-
-
-
-
-
                 // Unified Turntable Platter Box: Vinyl Grooves & Center Artwork share the EXACT same center!
-
-
-
                 Box(
-
-
-
                     modifier = Modifier
-
-
-
                         .fillMaxWidth()
-
-
-
                         .height(430.dp)
-
-
-
                         .padding(top = 28.dp)
-
-
-
+                        .calibratedPlayerTrackSwipe(
+                            onSwipeLeftNext = { latestOnNext() },
+                            onSwipeRightPrevious = { latestOnPrevious() }
+                        )
                 ) {
 
 
@@ -11094,46 +10951,14 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
 
-                    // Seekbar / Slider
-
-
-
-                    Slider(
-
-
-
-                        value = progress,
-
-
-
+                    // Seekbar / Slider with YT Music Buffering Tint
+                    YtMusicBufferedSlider(
+                        progress = progress,
+                        bufferedProgress = bufferedProgress,
+                        onBg = onBg,
+                        isDarkPlayer = isDarkPlayer,
                         onValueChange = { onSeek((it * safeDuration).toLong()) },
-
-
-
-                        colors = SliderDefaults.colors(
-
-
-
-                            thumbColor = onBg,
-
-
-
-                            activeTrackColor = onBg,
-
-
-
-                            inactiveTrackColor = onBg.copy(alpha = 0.20f)
-
-
-
-                        ),
-
-
-
                         modifier = Modifier.fillMaxWidth()
-
-
-
                     )
 
 
@@ -11392,21 +11217,13 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
                 Box(
-
-
-
                     modifier = Modifier
-
-
-
                         .fillMaxWidth()
-
-
-
                         .fillMaxHeight(0.66f)
-
-
-
+                        .calibratedPlayerTrackSwipe(
+                            onSwipeLeftNext = { latestOnNext() },
+                            onSwipeRightPrevious = { latestOnPrevious() }
+                        )
                 ) {
 
 
@@ -11548,41 +11365,27 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-
-
+                        if (hasSong && canDownload) {
+                            MyPlayerTopDownloadButton(
+                                isDownloaded = isDownloaded,
+                                isDownloading = isDownloading,
+                                downloadProgress = downloadProgress,
+                                tint = onBg,
+                                onClick = {
+                                    if (isDownloaded) showRemoveConfirm = true else if (!isDownloading) onDownloadClick()
+                                }
+                            )
+                        }
 
                         MyPlayerCircleIconButton(
-
-
-
                             icon = Icons.Default.MoreVert,
-
-
-
                             onClick = { showOptionsMenu = true }
-
-
-
                         )
-
-
 
                         MyPlayerCircleIconButton(
-
-
-
                             icon = Icons.Default.KeyboardArrowDown,
-
-
-
                             onClick = onBackClick
-
-
-
                         )
-
-
-
                     }
 
 
@@ -11693,43 +11496,13 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-
-
-                    Slider(
-
-
-
-                        value = progress,
-
-
-
-                        onValueChange = { onSeek((it * safeDuration).toLong()) },
-
-
-
-                        colors = SliderDefaults.colors(
-
-
-
-                            thumbColor = onBg,
-
-
-
-                            activeTrackColor = onBg,
-
-
-
-                            inactiveTrackColor = onBg.copy(alpha = 0.22f)
-
-
-
-                        )
-
-
-
+                    YtMusicBufferedSlider(
+                        progress = progress,
+                        bufferedProgress = bufferedProgress,
+                        onBg = onBg,
+                        isDarkPlayer = isDarkPlayer,
+                        onValueChange = { onSeek((it * safeDuration).toLong()) }
                     )
-
-
 
                 }
 
@@ -12114,53 +11887,30 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
                     Row(
-
-
-
                         modifier = Modifier.align(Alignment.TopEnd),
-
-
-
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
-
-
-
                     ) {
-
-
+                        if (hasSong && canDownload) {
+                            MyPlayerTopDownloadButton(
+                                isDownloaded = isDownloaded,
+                                isDownloading = isDownloading,
+                                downloadProgress = downloadProgress,
+                                tint = onBg,
+                                onClick = {
+                                    if (isDownloaded) showRemoveConfirm = true else if (!isDownloading) onDownloadClick()
+                                }
+                            )
+                        }
 
                         MyPlayerCircleIconButton(
-
-
-
                             icon = Icons.Default.MoreVert,
-
-
-
                             onClick = { showOptionsMenu = true }
-
-
-
                         )
-
-
 
                         MyPlayerCircleIconButton(
-
-
-
                             icon = Icons.Default.KeyboardArrowDown,
-
-
-
                             onClick = onBackClick
-
-
-
                         )
-
-
-
                     }
 
 
@@ -12265,50 +12015,15 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
 
-                    Slider(
-
-
-
-                        value = progress,
-
-
-
+                    YtMusicBufferedSlider(
+                        progress = progress,
+                        bufferedProgress = bufferedProgress,
+                        onBg = onBg,
+                        isDarkPlayer = isDarkPlayer,
                         onValueChange = { onSeek((it * safeDuration).toLong()) },
-
-
-
-                        colors = SliderDefaults.colors(
-
-
-
-                            thumbColor = onBg,
-
-
-
-                            activeTrackColor = onBg,
-
-
-
-                            inactiveTrackColor = onBg.copy(alpha = 0.25f)
-
-
-
-                        ),
-
-
-
                         modifier = Modifier
-
-
-
                             .fillMaxWidth()
-
-
-
                             .align(Alignment.Center)
-
-
-
                     )
 
 
@@ -17072,17 +16787,260 @@ fun MyPlayerPillControlButton(
 
 
 private fun formatMs(ms: Long): String {
-
-
-
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
-
-
-
     return "%d:%02d".format(totalSec / 60L, totalSec % 60L)
+}
 
+/**
+ * Calibrated horizontal swipe detector for Player artwork & hero containers:
+ * - Swipe Left (dx <= -threshold): Strictly plays Next track.
+ * - Swipe Right (dx >= +threshold): Strictly plays Previous track.
+ * - Requires firm horizontal dominance (abs(dx) > abs(dy) * 1.65f) and >= 76.dp threshold
+ *   so vertical scrolling or light touches never trigger accidental or opposite skips.
+ */
+@Composable
+private fun Modifier.calibratedPlayerTrackSwipe(
+    onSwipeLeftNext: () -> Unit,
+    onSwipeRightPrevious: () -> Unit,
+    onSwipeDownDismiss: (() -> Unit)? = null
+): Modifier {
+    val latestNext by rememberUpdatedState(onSwipeLeftNext)
+    val latestPrev by rememberUpdatedState(onSwipeRightPrevious)
+    val latestDismiss by rememberUpdatedState(onSwipeDownDismiss)
 
+    return this.pointerInput(onSwipeDownDismiss != null) {
+        val horizontalThresholdPx = 76.dp.toPx()
+        val verticalDismissThresholdPx = 92.dp.toPx()
+        var totalDx = 0f
+        var totalDy = 0f
+        var handled = false
 
+        if (latestDismiss != null) {
+            detectDragGestures(
+                onDragStart = {
+                    totalDx = 0f
+                    totalDy = 0f
+                    handled = false
+                },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    if (!handled) {
+                        totalDx += dragAmount.x
+                        totalDy += dragAmount.y
+                    }
+                },
+                onDragEnd = {
+                    if (!handled) {
+                        val absX = abs(totalDx)
+                        val absY = abs(totalDy)
+                        if (absX >= horizontalThresholdPx && absX > absY * 1.65f) {
+                            handled = true
+                            if (totalDx < 0f) {
+                                latestNext()
+                            } else {
+                                latestPrev()
+                            }
+                        } else if (totalDy >= verticalDismissThresholdPx && absY > absX * 1.65f) {
+                            handled = true
+                            latestDismiss?.invoke()
+                        }
+                    }
+                    totalDx = 0f
+                    totalDy = 0f
+                    handled = false
+                },
+                onDragCancel = {
+                    totalDx = 0f
+                    totalDy = 0f
+                    handled = false
+                }
+            )
+        } else {
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    totalDx = 0f
+                    handled = false
+                },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    if (!handled) {
+                        totalDx += dragAmount
+                    }
+                },
+                onDragEnd = {
+                    if (!handled && abs(totalDx) >= horizontalThresholdPx) {
+                        handled = true
+                        if (totalDx < 0f) {
+                            latestNext()
+                        } else {
+                            latestPrev()
+                        }
+                    }
+                    totalDx = 0f
+                    handled = false
+                },
+                onDragCancel = {
+                    totalDx = 0f
+                    handled = false
+                }
+            )
+        }
+    }
+}
+
+/**
+ * Top-Bar Player Download Button with smooth circular loading spinner / progress indicator
+ * while resolving & downloading, transitioning cleanly to a Downloaded Checkmark icon.
+ */
+@Composable
+fun MyPlayerTopDownloadButton(
+    isDownloaded: Boolean,
+    isDownloading: Boolean,
+    downloadProgress: Float? = null,
+    tint: Color = if (ThemeState.isDarkMode) Color.White else CharcoalPrimary,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val circleBg = if (ThemeState.isDarkMode) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
+    }
+    Box(
+        modifier = modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(circleBg)
+            .then(
+                if (isDownloaded) {
+                    Modifier.border(1.dp, Color(0xFF4ADE80).copy(alpha = 0.55f), CircleShape)
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            isDownloading -> {
+                if (downloadProgress != null && downloadProgress > 0.03f) {
+                    CircularProgressIndicator(
+                        progress = { downloadProgress },
+                        modifier = Modifier.size(19.dp),
+                        color = tint,
+                        trackColor = tint.copy(alpha = 0.22f),
+                        strokeWidth = 2.2.dp
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(19.dp),
+                        color = tint,
+                        strokeWidth = 2.2.dp
+                    )
+                }
+            }
+            isDownloaded -> {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "Downloaded",
+                    tint = Color(0xFF4ADE80),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = "Download",
+                    tint = tint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * YouTube Music Style Seek / Progress Bar:
+ * Renders a 3-layer track (inactive base + semi-transparent red/white buffered secondary bar + active played bar)
+ * seamlessly beneath a native Material3 Slider thumb.
+ */
+@Composable
+fun YtMusicBufferedSlider(
+    progress: Float,
+    bufferedProgress: Float,
+    onBg: Color,
+    isDarkPlayer: Boolean,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val safePlayed = progress.coerceIn(0f, 1f)
+    val safeBuffered = bufferedProgress.coerceIn(safePlayed, 1f)
+    val animatedBuffered by animateFloatAsState(
+        targetValue = safeBuffered,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "ytBufferedTrack"
+    )
+
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp)
+                .height(4.dp)
+        ) {
+            val trackH = size.height
+            val radius = CornerRadius(trackH / 2f, trackH / 2f)
+
+            // 1. Base unbuffered track
+            drawRoundRect(
+                color = onBg.copy(alpha = 0.18f),
+                topLeft = Offset.Zero,
+                size = Size(size.width, trackH),
+                cornerRadius = radius
+            )
+
+            // 2. Buffered / loaded segment (YT Music / Red Liquid Glass semi-transparent red-white tint)
+            val bufW = (size.width * animatedBuffered).coerceIn(0f, size.width)
+            if (bufW > 0f) {
+                val bufferedTint = if (isDarkPlayer) {
+                    Color(0xFFFF6B7A).copy(alpha = 0.44f)
+                } else {
+                    Color(0xFFE53935).copy(alpha = 0.34f)
+                }
+                drawRoundRect(
+                    color = bufferedTint,
+                    topLeft = Offset.Zero,
+                    size = Size(bufW, trackH),
+                    cornerRadius = radius
+                )
+            }
+
+            // 3. Active played segment
+            val playedW = (size.width * safePlayed).coerceIn(0f, size.width)
+            if (playedW > 0f) {
+                drawRoundRect(
+                    color = onBg,
+                    topLeft = Offset.Zero,
+                    size = Size(playedW, trackH),
+                    cornerRadius = radius
+                )
+            }
+        }
+
+        Slider(
+            value = safePlayed,
+            onValueChange = onValueChange,
+            colors = SliderDefaults.colors(
+                thumbColor = onBg,
+                activeTrackColor = Color.Transparent,
+                inactiveTrackColor = Color.Transparent
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 

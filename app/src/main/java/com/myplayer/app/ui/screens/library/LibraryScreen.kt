@@ -51,6 +51,7 @@ import com.myplayer.app.ui.common.AlbumArtImage
 import com.myplayer.app.ui.opentune.OpenTuneReplayDialog
 import com.myplayer.app.ui.theme.*
 import com.myplayer.app.ui.myplayer.*
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -126,6 +127,59 @@ fun LibraryScreen(
     // Playlist rename flow (grid-level "Rename" action): target playlist + name buffer
     var playlistToRename by remember { mutableStateOf<PlaylistEntity?>(null) }
     var renameInput by remember { mutableStateOf("") }
+
+    // Custom 1:1 Gallery Cover Picker & Cropper for Playlists
+    val coverScope = rememberCoroutineScope()
+    var playlistForCoverChange by remember { mutableStateOf<PlaylistEntity?>(null) }
+    var pendingCoverBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val playlistCoverLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { selectedUri ->
+        if (selectedUri != null && playlistForCoverChange != null) {
+            coverScope.launch {
+                val bmp = PlaylistCoverImageHelper.loadOrientedBitmap(context, selectedUri)
+                if (bmp != null) {
+                    pendingCoverBitmap = bmp
+                } else {
+                    android.widget.Toast.makeText(context, "Unable to load selected image", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    pendingCoverBitmap?.let { bitmapToCrop ->
+        PlaylistCoverCropDialog(
+            bitmap = bitmapToCrop,
+            onDismiss = {
+                pendingCoverBitmap = null
+                playlistForCoverChange = null
+            },
+            onConfirmCrop = { zoom, panX, panY, viewportPx ->
+                val targetPlaylist = playlistForCoverChange
+                if (targetPlaylist != null) {
+                    coverScope.launch {
+                        val savedPath = PlaylistCoverImageHelper.saveSquarePlaylistCover(
+                            context = context,
+                            playlistId = targetPlaylist.id,
+                            source = bitmapToCrop,
+                            zoom = zoom,
+                            panX = panX,
+                            panY = panY,
+                            viewportSizePx = viewportPx
+                        )
+                        pendingCoverBitmap = null
+                        playlistForCoverChange = null
+                        if (!savedPath.isNullOrBlank()) {
+                            viewModel.updatePlaylistCover(targetPlaylist.id, savedPath)
+                            android.widget.Toast.makeText(context, "Playlist cover updated", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    pendingCoverBitmap = null
+                }
+            }
+        )
+    }
 
     if (showReplayDialog) {
         OpenTuneReplayDialog(
@@ -335,7 +389,18 @@ fun LibraryScreen(
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = MaterialTheme.colorScheme.primary)
+                                if (!playlist.coverImageUri.isNullOrBlank()) {
+                                    AlbumArtImage(
+                                        uri = playlist.coverImageUri,
+                                        title = playlist.name,
+                                        artist = "Playlist",
+                                        size = 38.dp,
+                                        shape = RoundedCornerShape(10.dp),
+                                        iconSize = 18.dp
+                                    )
+                                } else {
+                                    Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = MaterialTheme.colorScheme.primary)
+                                }
                                 Spacer(Modifier.width(14.dp))
                                 Text(
                                     text = playlist.name,
@@ -486,6 +551,10 @@ fun LibraryScreen(
                     onRenamePlaylist = { playlist ->
                         playlistToRename = playlist
                         renameInput = playlist.name
+                    },
+                    onChangePlaylistCover = { playlist ->
+                        playlistForCoverChange = playlist
+                        playlistCoverLauncher.launch("image/*")
                     },
                     onPlaylistClick = onPlaylistClick,
                     bottomPadding = bottomPadding
@@ -781,12 +850,24 @@ fun LibraryScreen(
                         cardColor = tileSurfaceColor,
                         onClick = { onPlaylistClick(playlist.id) }
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(48.dp)
-                        )
+                        if (!playlist.coverImageUri.isNullOrBlank()) {
+                            AlbumArtImage(
+                                uri = playlist.coverImageUri,
+                                title = playlist.name,
+                                artist = "Playlist",
+                                size = 164.dp,
+                                shape = RoundedCornerShape(20.dp),
+                                iconSize = 48.dp,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(48.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1384,6 +1465,7 @@ fun PlaylistsTab(
     onCreatePlaylist: () -> Unit,
     onDeletePlaylist: (PlaylistEntity) -> Unit,
     onRenamePlaylist: (PlaylistEntity) -> Unit,
+    onChangePlaylistCover: (PlaylistEntity) -> Unit = {},
     onPlaylistClick: (Long) -> Unit,
     bottomPadding: Dp
 ) {
@@ -1562,17 +1644,30 @@ fun PlaylistsTab(
                     Box(
                         modifier = Modifier
                             .size(56.dp)
+                            .aspectRatio(1f)
                             .shadow(3.dp, RoundedCornerShape(12.dp), spotColor = Color(0x14171C26))
                             .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable { onChangePlaylistCover(playlist) },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        if (!playlist.coverImageUri.isNullOrBlank()) {
+                            AlbumArtImage(
+                                uri = playlist.coverImageUri,
+                                title = playlist.name,
+                                artist = "Playlist",
+                                size = 56.dp,
+                                shape = RoundedCornerShape(12.dp),
+                                iconSize = 26.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
 
                     Spacer(Modifier.width(14.dp))
@@ -1628,6 +1723,9 @@ fun PlaylistsTab(
                         )
                     }
 
+                    IconButton(onClick = { onChangePlaylistCover(playlist) }) {
+                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = "Change Cover", tint = MaterialTheme.colorScheme.secondary)
+                    }
                     IconButton(onClick = { onRenamePlaylist(playlist) }) {
                         Icon(Icons.Filled.Edit, contentDescription = "Rename", tint = MaterialTheme.colorScheme.secondary)
                     }

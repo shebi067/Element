@@ -87,6 +87,30 @@ class PlaybackSourceResolver @Inject constructor(
             }
         }
 
+        // Check if Spotify ID already maps to a locally downloaded YouTube file before rejecting offline
+        if (!mappedQuickId.matches(Regex("^[a-zA-Z0-9_-]{11}$"))) {
+            val dbSong = withContext(Dispatchers.IO) {
+                try { songDao.getSongById(request.songId) } catch (_: Exception) { null }
+            }
+            val existingYtId = dbSong?.videoId?.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{11}$")) }
+            if (existingYtId != null) {
+                val mappedDownload = withContext(Dispatchers.IO) {
+                    try { downloadedSongDao.getById(existingYtId) } catch (_: Exception) { null }
+                }
+                if (mappedDownload != null && checkLocalFileExists(mappedDownload.localPath)) {
+                    _currentAudioQuality.value = losslessStreamResolver.inspectQuality(mappedDownload.localPath, isLocalFile = true)
+                    return mappedDownload.localPath
+                }
+            }
+        }
+
+        // 2b. Fast Offline Guard: if song is not downloaded/local and there is no internet, fail cleanly immediately!
+        if (!isNetworkAvailable()) {
+            Log.w("PlaybackSourceResolver", "Offline: cannot stream online track '${request.title}' (${request.songId})")
+            setCustomError?.invoke("No internet connection")
+            return null
+        }
+
         // 3. Fast in-memory stream URL cache (<1ms) when network is available
         if (isNetworkAvailable() && mappedQuickId.matches(Regex("^[a-zA-Z0-9_-]{11}$"))) {
             val fastCachedUrl = innertubeApi.getCachedStreamUrl(mappedQuickId)
@@ -243,7 +267,7 @@ class PlaybackSourceResolver @Inject constructor(
 
             if (!isNetworkAvailable()) {
                 Log.e("PlaybackSourceResolver", "Offline, cannot play online song: $videoId")
-                setCustomError?.invoke("No internet connection. Cannot stream song.")
+                setCustomError?.invoke("No internet connection")
                 return null
             }
 
@@ -304,9 +328,13 @@ class PlaybackSourceResolver @Inject constructor(
     fun isNetworkAvailable(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return false
-        val network = cm.activeNetwork ?: return true
-        val caps = cm.getNetworkCapabilities(network) ?: return true
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        return hasTransport && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     fun prefetchVisibleStreams(videoIds: List<String>) {

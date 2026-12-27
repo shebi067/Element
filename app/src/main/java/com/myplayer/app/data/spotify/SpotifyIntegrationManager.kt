@@ -670,41 +670,72 @@ class SpotifyIntegrationManager @Inject constructor(
         return list
     }
 
-    private suspend fun fetchGraphQlLikedSongs(token: String, limit: Int): List<SpotifyTrackSeed> {
-        val vars = JSONObject().apply {
-            put("offset", 0)
-            put("limit", limit)
-        }
-        val res = graphqlPost(token, "fetchLibraryTracks", HASH_LIKED_SONGS, vars)
-        val items = res.optJSONObject("data")
-            ?.optJSONObject("me")
-            ?.optJSONObject("library")
-            ?.optJSONObject("tracks")
-            ?.optJSONArray("items") ?: return emptyList()
-
+    private suspend fun fetchGraphQlLikedSongs(token: String, limit: Int = Int.MAX_VALUE): List<SpotifyTrackSeed> {
         val out = mutableListOf<SpotifyTrackSeed>()
-        for (i in 0 until items.length()) {
-            val trackWrapper = items.getJSONObject(i).optJSONObject("track") ?: continue
-            val data = trackWrapper.optJSONObject("data") ?: continue
-            val uri = trackWrapper.optString("_uri").ifBlank { data.optString("uri") }
-            val id = uri.substringAfterLast(":")
-            val name = data.optString("name")
-            val dur = data.optJSONObject("duration")?.optLong("totalMilliseconds", 0L) ?: 0L
-            val artistItems = data.optJSONObject("artists")?.optJSONArray("items")
-            val artists = mutableListOf<String>()
-            if (artistItems != null) {
-                for (j in 0 until artistItems.length()) {
-                    val aName = artistItems.getJSONObject(j).optJSONObject("profile")?.optString("name")
-                    if (!aName.isNullOrBlank()) artists.add(aName)
+        var offset = 0
+        val pageSize = if (limit == Int.MAX_VALUE) 100 else limit.coerceAtMost(100)
+        var totalCount = Int.MAX_VALUE
+
+        while (out.size < limit && offset < totalCount) {
+            val vars = JSONObject().apply {
+                put("offset", offset)
+                put("limit", pageSize)
+            }
+            val res = graphqlPost(token, "fetchLibraryTracks", HASH_LIKED_SONGS, vars)
+            val tracksObj = res.optJSONObject("data")
+                ?.optJSONObject("me")
+                ?.optJSONObject("library")
+                ?.optJSONObject("tracks") ?: break
+            val reportedTotal = tracksObj.optInt("totalCount", -1)
+            if (reportedTotal >= 0) totalCount = reportedTotal
+
+            val items = tracksObj.optJSONArray("items") ?: break
+            if (items.length() == 0) break
+
+            for (i in 0 until items.length()) {
+                val trackWrapper = items.getJSONObject(i).optJSONObject("track") ?: continue
+                val data = trackWrapper.optJSONObject("data") ?: continue
+                val uri = trackWrapper.optString("_uri").ifBlank { data.optString("uri") }
+                val id = uri.substringAfterLast(":")
+                val name = data.optString("name")
+                val dur = data.optJSONObject("duration")?.optLong("totalMilliseconds", 0L) ?: 0L
+                val artistItems = data.optJSONObject("artists")?.optJSONArray("items")
+                val artists = mutableListOf<String>()
+                if (artistItems != null) {
+                    for (j in 0 until artistItems.length()) {
+                        val aName = artistItems.getJSONObject(j).optJSONObject("profile")?.optString("name")
+                        if (!aName.isNullOrBlank()) artists.add(aName)
+                    }
+                }
+                val albumArt = data.optJSONObject("albumOfTrack")?.optJSONObject("coverArt")
+                    ?.optJSONArray("sources")?.optJSONObject(0)?.optString("url")
+                if (name.isNotBlank() && artists.isNotEmpty()) {
+                    out.add(SpotifyTrackSeed(id, name, artists.joinToString(", "), dur, 1.0f, albumArt))
                 }
             }
-            val albumArt = data.optJSONObject("albumOfTrack")?.optJSONObject("coverArt")
-                ?.optJSONArray("sources")?.optJSONObject(0)?.optString("url")
-            if (name.isNotBlank() && artists.isNotEmpty()) {
-                out.add(SpotifyTrackSeed(id, name, artists.joinToString(", "), dur, 1.0f, albumArt))
-            }
+
+            offset += items.length()
+            if (items.length() < pageSize) break
+            delay(80L)
         }
-        return out
+        return if (limit == Int.MAX_VALUE) out else out.take(limit)
+    }
+
+    private suspend fun fetchAnonymousWebToken(): String? {
+        return try {
+            val res = httpGet(
+                "https://open.spotify.com/get_access_token?reason=transport&productType=web_player",
+                mapOf(
+                    "User-Agent" to USER_AGENT_DESKTOP,
+                    "Origin" to "https://open.spotify.com",
+                    "Referer" to "https://open.spotify.com/"
+                ),
+                maxRetries = 1
+            )
+            JSONObject(res).optString("accessToken").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun extractPlaylistId(input: String): String? {
@@ -721,21 +752,21 @@ class SpotifyIntegrationManager @Inject constructor(
             val playlistId = extractPlaylistId(urlOrId)
                 ?: throw IllegalArgumentException("Invalid Spotify playlist URL or ID")
 
-            val embedResult = fetchPlaylistFromEmbed(playlistId)
-            if (embedResult != null && embedResult.second.isNotEmpty()) {
-                return@runCatching embedResult
-            }
-
-            val token = getValidAccessToken()
+            // 1. Try authenticated or anonymous web token FIRST so full paginated tracks (>100) are fetched!
+            val token = getValidAccessToken() ?: fetchAnonymousWebToken()
             if (!token.isNullOrBlank()) {
-                val tracks = fetchPlaylistTracks(token, playlistId)
-                if (tracks.isNotEmpty()) {
-                    val title = embedResult?.first?.ifBlank { "Spotify Playlist" } ?: "Spotify Playlist"
-                    return@runCatching title to tracks
+                val (gqlTitle, fullTracks) = fetchPlaylistTitleAndTracksPaginated(token, playlistId)
+                if (fullTracks.isNotEmpty()) {
+                    val title = gqlTitle.ifBlank {
+                        fetchPlaylistFromEmbed(playlistId)?.first?.ifBlank { "Spotify Playlist" } ?: "Spotify Playlist"
+                    }
+                    return@runCatching title to fullTracks
                 }
             }
 
-            if (embedResult != null) {
+            // 2. Fallback to Spotify embed page if token endpoints are unavailable
+            val embedResult = fetchPlaylistFromEmbed(playlistId)
+            if (embedResult != null && embedResult.second.isNotEmpty()) {
                 return@runCatching embedResult
             }
 
@@ -924,21 +955,40 @@ class SpotifyIntegrationManager @Inject constructor(
     }
 
     suspend fun fetchPlaylistTracks(token: String, playlistId: String): List<SpotifyTrackSeed> {
+        return fetchPlaylistTitleAndTracksPaginated(token, playlistId).second
+    }
+
+    private suspend fun fetchPlaylistTitleAndTracksPaginated(
+        token: String,
+        playlistId: String
+    ): Pair<String, List<SpotifyTrackSeed>> {
         val out = mutableListOf<SpotifyTrackSeed>()
-        // 1. Prefer GraphQL fetchPlaylist (persisted query, resistant to 429)
+        var playlistTitle = ""
+        val pageSize = 100
+
+        // 1. Prefer GraphQL fetchPlaylist with full offset pagination (no 100-song cap)
         try {
-            val vars = JSONObject().apply {
-                put("uri", "spotify:playlist:$playlistId")
-                put("offset", 0)
-                put("limit", 100)
-                put("enableWatchFeedEntrypoint", false)
-            }
-            val gqlRes = graphqlPost(token, "fetchPlaylist", HASH_FETCH_PLAYLIST, vars)
-            val items = gqlRes.optJSONObject("data")
-                ?.optJSONObject("playlistV2")
-                ?.optJSONObject("content")
-                ?.optJSONArray("items")
-            if (items != null) {
+            var offset = 0
+            var totalCount = Int.MAX_VALUE
+            while (offset < totalCount) {
+                val vars = JSONObject().apply {
+                    put("uri", "spotify:playlist:$playlistId")
+                    put("offset", offset)
+                    put("limit", pageSize)
+                    put("enableWatchFeedEntrypoint", false)
+                }
+                val gqlRes = graphqlPost(token, "fetchPlaylist", HASH_FETCH_PLAYLIST, vars)
+                val playlistObj = gqlRes.optJSONObject("data")?.optJSONObject("playlistV2") ?: break
+                if (playlistTitle.isBlank()) {
+                    playlistTitle = playlistObj.optString("name", "")
+                }
+                val contentObj = playlistObj.optJSONObject("content") ?: break
+                val reportedTotal = contentObj.optInt("totalCount", -1)
+                if (reportedTotal >= 0) totalCount = reportedTotal
+
+                val items = contentObj.optJSONArray("items") ?: break
+                if (items.length() == 0) break
+
                 for (i in 0 until items.length()) {
                     val elem = items.getJSONObject(i)
                     val itemWrapper = elem.optJSONObject("itemV2") ?: continue
@@ -961,27 +1011,35 @@ class SpotifyIntegrationManager @Inject constructor(
                         out.add(SpotifyTrackSeed(id, name, artists.joinToString(", "), dur, 1.0f, albumArt))
                     }
                 }
+
+                offset += items.length()
+                if (items.length() < pageSize) break
+                delay(100L)
             }
             if (out.isNotEmpty()) {
-                return out
+                return playlistTitle to out
             }
         } catch (ex: Exception) {
             Log.w(TAG, "GraphQL fetchPlaylist failed for $playlistId, falling back to REST", ex)
         }
 
-        // 2. Fallback to REST playlists/$id/tracks if GraphQL returned empty or failed
+        // 2. Fallback to REST playlists/$id/tracks with full `next` URL pagination (no 100-song cap)
         try {
-            val res = httpGet(
-                "$REST_BASE_URL/playlists/$playlistId/tracks?limit=100&offset=0",
-                mapOf(
-                    "Authorization" to "Bearer $token",
-                    "app-platform" to "WebPlayer",
-                    "Origin" to "https://open.spotify.com",
-                    "Referer" to "https://open.spotify.com/"
+            var nextUrl: String? = "$REST_BASE_URL/playlists/$playlistId/tracks?limit=100&offset=0"
+            while (!nextUrl.isNullOrBlank()) {
+                val res = httpGet(
+                    nextUrl,
+                    mapOf(
+                        "Authorization" to "Bearer $token",
+                        "app-platform" to "WebPlayer",
+                        "Origin" to "https://open.spotify.com",
+                        "Referer" to "https://open.spotify.com/"
+                    )
                 )
-            )
-            val items = JSONObject(res).optJSONArray("items")
-            if (items != null) {
+                val root = JSONObject(res)
+                val items = root.optJSONArray("items") ?: break
+                if (items.length() == 0) break
+
                 for (i in 0 until items.length()) {
                     val trackObj = items.getJSONObject(i).optJSONObject("track") ?: continue
                     val id = trackObj.optString("id")
@@ -1001,11 +1059,14 @@ class SpotifyIntegrationManager @Inject constructor(
                         out.add(SpotifyTrackSeed(id, name, artistNames.joinToString(", "), dur, 1.0f, albumArt))
                     }
                 }
+                val rawNext = root.optString("next", "")
+                nextUrl = rawNext.takeIf { it.startsWith("http") }
+                if (nextUrl != null) delay(100L)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Both GraphQL and REST failed for playlist $playlistId", e)
         }
-        return out
+        return playlistTitle to out
     }
 
     /**
@@ -1020,8 +1081,8 @@ class SpotifyIntegrationManager @Inject constructor(
             var totalTracks = 0
             val allCollectedSeeds = mutableListOf<SpotifyTrackSeed>()
 
-            // 1. Sync Liked Songs into MyPlayer Favorites & Library
-            val likedTracks = fetchGraphQlLikedSongs(token, limit = 100)
+            // 1. Sync Liked Songs into MyPlayer Favorites & Library (full paginated sync)
+            val likedTracks = fetchGraphQlLikedSongs(token, limit = Int.MAX_VALUE)
             if (likedTracks.isNotEmpty()) {
                 val songEntities = likedTracks.map { seed ->
                     val songId = "spotify:${seed.id}"

@@ -354,8 +354,8 @@ class YouTubeIntegrationManager @Inject constructor(
                     aiModel.registerYouTubePersonalizedSeeds(homeRecos)
                 }
 
-                // 2. Sync YouTube Liked Songs into MyPlayer Favorites & Library
-                val likedTracks = fetchLikedSongs(cookies, sapisid, limit = 100)
+                // 2. Sync YouTube Liked Songs into MyPlayer Favorites & Library (full paginated sync)
+                val likedTracks = fetchLikedSongs(cookies, sapisid, limit = Int.MAX_VALUE)
                 if (likedTracks.isNotEmpty()) {
                     val songEntities = likedTracks.map { seed ->
                         SongEntity(
@@ -626,7 +626,7 @@ class YouTubeIntegrationManager @Inject constructor(
     suspend fun fetchLikedSongs(
         cookies: String,
         sapisid: String,
-        limit: Int = 100
+        limit: Int = Int.MAX_VALUE
     ): List<YouTubeTrackSeed> = withContext(Dispatchers.IO) {
         val songs = mutableListOf<OnlineSong>()
         for (browseId in listOf("FEmusic_liked_videos", "VLLM")) {
@@ -635,13 +635,31 @@ class YouTubeIntegrationManager @Inject constructor(
                     put("browseId", browseId)
                 }
                 val resp = innertubePost("browse", bodyJson, cookies, sapisid)
-                extractSongsRecursively(JSONObject(resp), songs, limit)
+                var currentRoot = JSONObject(resp)
+                extractSongsRecursively(currentRoot, songs, limit)
+
+                val seenTokens = mutableSetOf<String>()
+                var continuation = extractContinuationToken(currentRoot)
+                while (!continuation.isNullOrBlank() && songs.size < limit && seenTokens.add(continuation)) {
+                    delay(80L)
+                    val contBody = buildClientContextJson().apply {
+                        put("continuation", continuation)
+                    }
+                    val contResp = innertubePost("browse", contBody, cookies, sapisid)
+                    currentRoot = JSONObject(contResp)
+                    val before = songs.size
+                    extractSongsRecursively(currentRoot, songs, limit)
+                    if (songs.size == before) break
+                    continuation = extractContinuationToken(currentRoot)
+                }
                 if (songs.isNotEmpty()) break
             } catch (e: Exception) {
                 Log.w(TAG, "fetchLikedSongs failed for $browseId", e)
             }
         }
-        songs.distinctBy { it.videoId }.take(limit).map { s ->
+        val distinct = songs.distinctBy { it.videoId }
+        val finalSongs = if (limit == Int.MAX_VALUE) distinct else distinct.take(limit)
+        finalSongs.map { s ->
             YouTubeTrackSeed(
                 videoId = s.videoId,
                 title = s.title,
@@ -716,20 +734,35 @@ class YouTubeIntegrationManager @Inject constructor(
         val collected = mutableListOf<OnlineSong>()
         var playlistTitle = ""
 
-        // 1. Primary: Innertube browse VL<playlistId>
+        // 1. Primary: Innertube browse VL<playlistId> with full continuation pagination (no 100-song cap)
         try {
             val bodyJson = buildClientContextJson().apply {
                 put("browseId", browseId)
             }
             val resp = innertubePost("browse", bodyJson, cookies, sapisid)
-            val root = JSONObject(resp)
-            playlistTitle = extractPlaylistHeaderTitle(root) ?: ""
-            extractSongsRecursively(root, collected, 200)
+            var currentRoot = JSONObject(resp)
+            playlistTitle = extractPlaylistHeaderTitle(currentRoot) ?: ""
+            extractSongsRecursively(currentRoot, collected, Int.MAX_VALUE)
+
+            val seenTokens = mutableSetOf<String>()
+            var continuation = extractContinuationToken(currentRoot)
+            while (!continuation.isNullOrBlank() && seenTokens.add(continuation)) {
+                delay(80L)
+                val contBody = buildClientContextJson().apply {
+                    put("continuation", continuation)
+                }
+                val contResp = innertubePost("browse", contBody, cookies, sapisid)
+                currentRoot = JSONObject(contResp)
+                val beforeCount = collected.size
+                extractSongsRecursively(currentRoot, collected, Int.MAX_VALUE)
+                if (collected.size == beforeCount) break
+                continuation = extractContinuationToken(currentRoot)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Innertube browse failed for $browseId", e)
         }
 
-        // 2. Fallback: NewPipe YouTube PlaylistExtractor (works for standard youtube.com playlists too)
+        // 2. Fallback: NewPipe YouTube PlaylistExtractor with full pagination across all pages
         if (collected.isEmpty()) {
             try {
                 val url = "https://www.youtube.com/playlist?list=$cleanId"
@@ -738,25 +771,34 @@ class YouTubeIntegrationManager @Inject constructor(
                 if (playlistTitle.isBlank()) {
                     playlistTitle = extractor.name?.takeIf { it.isNotBlank() } ?: "YouTube Playlist"
                 }
-                val initialItems = extractor.initialPage?.items.orEmpty()
-                for (item in initialItems) {
-                    val streamItem = item as? StreamInfoItem ?: continue
-                    val vId = InnertubeApi.extractYouTubeVideoId(streamItem.url ?: "") ?: continue
-                    val title = streamItem.name?.takeIf { it.isNotBlank() } ?: continue
-                    val artist = streamItem.uploaderName?.replace(Regex("(?i)-\\s*topic"), "")?.trim()
-                        ?.takeIf { it.isNotBlank() } ?: "YouTube"
-                    val durMs = (streamItem.duration.coerceAtLeast(0L)) * 1000L
-                    val thumb = streamItem.thumbnails?.lastOrNull()?.url
-                        ?: "https://img.youtube.com/vi/$vId/hqdefault.jpg"
-                    collected.add(
-                        OnlineSong(
-                            videoId = vId,
-                            title = title,
-                            artist = artist,
-                            thumbnailUrl = thumb,
-                            durationMs = durMs
+                var page: org.schabi.newpipe.extractor.ListExtractor.InfoItemsPage<StreamInfoItem>? = extractor.initialPage
+                while (page != null) {
+                    val items = page.items.orEmpty()
+                    for (item in items) {
+                        val streamItem = item as? StreamInfoItem ?: continue
+                        val vId = InnertubeApi.extractYouTubeVideoId(streamItem.url ?: "") ?: continue
+                        val title = streamItem.name?.takeIf { it.isNotBlank() } ?: continue
+                        val artist = streamItem.uploaderName?.replace(Regex("(?i)-\\s*topic"), "")?.trim()
+                            ?.takeIf { it.isNotBlank() } ?: "YouTube"
+                        val durMs = (streamItem.duration.coerceAtLeast(0L)) * 1000L
+                        val thumb = streamItem.thumbnails?.lastOrNull()?.url
+                            ?: "https://img.youtube.com/vi/$vId/hqdefault.jpg"
+                        collected.add(
+                            OnlineSong(
+                                videoId = vId,
+                                title = title,
+                                artist = artist,
+                                thumbnailUrl = thumb,
+                                durationMs = durMs
+                            )
                         )
-                    )
+                    }
+                    page = if (page.hasNextPage()) {
+                        delay(80L)
+                        extractor.getPage(page.nextPage)
+                    } else {
+                        null
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "NewPipe playlist fallback failed for $cleanId", e)
@@ -810,6 +852,32 @@ class YouTubeIntegrationManager @Inject constructor(
             is JSONArray -> {
                 for (i in 0 until node.length()) {
                     findFirstKeyObject(node.opt(i), targetKey)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractContinuationToken(node: Any?): String? {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("nextContinuationData")
+                    ?.optString("continuation")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { return it }
+                node.optJSONObject("continuationCommand")
+                    ?.optString("token")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    extractContinuationToken(node.opt(k))?.let { return it }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    extractContinuationToken(node.opt(i))?.let { return it }
                 }
             }
         }

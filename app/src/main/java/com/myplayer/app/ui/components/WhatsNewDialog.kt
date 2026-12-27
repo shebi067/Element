@@ -47,24 +47,24 @@ object WhatsNewRepository {
 
     fun getCurrentFeatures(): List<WhatsNewFeature> = listOf(
         WhatsNewFeature(
-            icon = Icons.Filled.LinearScale,
-            title = "YT Music Style Buffering Bar & Download Spinner",
-            description = "Live buffered progress tint on the player seek bar, circular loading spinner on the top Download button with checkmark completion, and clean offline handling."
+            icon = Icons.Filled.Bolt,
+            title = "Faster Online Streaming & Smooth Playback",
+            description = "Upgraded continuous streaming pipeline with a deeper playback buffer and fast direct stream resolution to eliminate stalls and prevent stuck player states."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.Shuffle,
-            title = "Instant Shuffle Queue Sync & Calibrated Swipes",
-            description = "Toggling Shuffle immediately syncs the Queue list UI with actual playback order, and calibrated Left/Right player swipes switch Next/Previous accurately."
+            icon = Icons.Filled.OfflineBolt,
+            title = "Instant Seek & Full Buffer on Downloaded Songs",
+            description = "Downloaded and local tracks now display a 100% full progress bar immediately and scrub smoothly without buffering spinners."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.AddPhotoAlternate,
-            title = "Custom 1:1 Gallery Playlist Covers",
-            description = "Pick any photo from your gallery, crop to a 1:1 square cover inside Element, and display it across your playlists permanently."
+            icon = Icons.Filled.Search,
+            title = "Live Search While Typing",
+            description = "Instant live search keeps your current results visible as you type each word, with clean loading indicators and zero blank screens."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.AutoAwesome,
-            title = "Smarter & More Diverse Quick Picks",
-            description = "Upgraded Quick Picks recommendations powered by recent history, most-played tracks, mood matching, and anti-repeat artist diversity."
+            icon = Icons.Filled.PlaylistAdd,
+            title = "Full Playlist Import Pagination",
+            description = "Import complete Spotify and YouTube playlists across all pages without stopping at the first 100 songs."
         )
     )
 }

@@ -347,14 +347,14 @@ class MyPlayerDeckFactory @Inject constructor(
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 9_000,
-                /* maxBufferMs = */ 27_000,
-                /* bufferForPlaybackMs = */ if (isPrimary) 1_000 else 450,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                /* minBufferMs = */ 25_000,
+                /* maxBufferMs = */ 90_000,
+                /* bufferForPlaybackMs = */ if (isPrimary) 1_200 else 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500
             )
             .setTargetBufferBytes(C.LENGTH_UNSET)
             .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(18_000, false)
+            .setBackBuffer(30_000, false)
             .build()
 
         val mediaSourceFactory = DefaultMediaSourceFactory(cacheDataSourceFactory)
@@ -469,7 +469,8 @@ class MyPlayerDeckFactory @Inject constructor(
             .setMediaSourceFactory(mediaSourceFactory)
             .build().apply {
                 repeatMode = initialRepeat
-                shuffleModeEnabled = initialShuffle
+                // Always keep ExoPlayer's internal shuffleModeEnabled = false so _songQueue is the single source of truth
+                shuffleModeEnabled = false
                 if (isPrimary) {
                     audioOutputRouterManager.attachExoPlayer(this, audioAttributes)
                 } else {
@@ -543,17 +544,18 @@ object PlayerModule {
     ): CacheDataSource.Factory {
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(30_000)
-            .setReadTimeoutMs(30_000)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
             .setKeepPostFor302Redirects(true)
-            .setUserAgent("com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip")
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
+        // Stream continuously over persistent HTTP/2 keep-alive with automatic 403/410/429 renewal
+        // (avoids tearing down sockets every 160 KB which caused stalls & YouTube throttling).
         val renewingHttpFactory = com.myplayer.app.playback.RenewingDataSource.Factory(
             upstreamFactory = httpDataSourceFactory,
             renewStreamUrl = { failedUrl -> playbackSourceResolverProvider.get().renewExpiredUrlBlocking(failedUrl) }
         )
-        val chunkedHttpFactory = NineSecondChunkDataSource.Factory(renewingHttpFactory)
-        val upstreamFactory = DefaultDataSource.Factory(context, chunkedHttpFactory)
+        val upstreamFactory = DefaultDataSource.Factory(context, renewingHttpFactory)
 
         return CacheDataSource.Factory()
             .setCache(simpleCache)

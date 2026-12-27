@@ -57,7 +57,11 @@ fun OnlineSearchScreen(
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
 
-    val searchResults = viewModel.searchResults.collectAsLazyPagingItems()
+    val searchSongs by viewModel.searchSongs.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+    val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
+    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
+    val hasMoreResults by viewModel.hasMoreResults.collectAsStateWithLifecycle()
 
     var songToAddToPlaylist by remember { mutableStateOf<OnlineSong?>(null) }
     var showAddAllDialog by remember { mutableStateOf(false) }
@@ -197,8 +201,7 @@ fun OnlineSearchScreen(
                                     .fillMaxWidth()
                                     .claySurface(borderRadius = 12.dp, backgroundColor = MaterialTheme.colorScheme.surface)
                                     .clickable {
-                                        val items = searchResults.itemSnapshotList.items.filterNotNull()
-                                        viewModel.addSongsToPlaylist(playlist.id, items)
+                                        viewModel.addSongsToPlaylist(playlist.id, searchSongs)
                                         showAddAllDialog = false
                                     }
                                     .padding(16.dp),
@@ -229,7 +232,7 @@ fun OnlineSearchScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Content — no search bar here; it lives in the parent SearchScreen
-        if (query.length < 2) {
+        if (query.trim().isEmpty()) {
             SearchHistorySection(
                 playedHistory = playedHistory,
                 searches = recentSearches,
@@ -249,10 +252,17 @@ fun OnlineSearchScreen(
             )
         } else {
             OnlineResultsList(
-                results = searchResults,
+                query = query.trim(),
+                songs = searchSongs,
+                isSearching = isSearching,
+                isLoadingMore = isLoadingMore,
+                searchError = searchError,
+                hasMoreResults = hasMoreResults,
                 downloadedIds = downloadedIds,
                 isLoadingStream = isLoadingStream,
                 downloadProgress = downloadProgress,
+                onRetry = { viewModel.retrySearch() },
+                onLoadMore = { viewModel.loadMoreResults() },
                 onPlayClick = { song, contextSongs ->
                     val canPlay = downloadedIds.contains(song.videoId) || viewModel.musicController.isNetworkAvailable()
                     viewModel.playSongFromSearch(song, contextSongs)
@@ -632,10 +642,17 @@ private fun formatRelativeTime(timestamp: Long): String {
 
 @Composable
 fun OnlineResultsList(
-    results: LazyPagingItems<OnlineSong>,
+    query: String,
+    songs: List<OnlineSong>,
+    isSearching: Boolean,
+    isLoadingMore: Boolean,
+    searchError: String?,
+    hasMoreResults: Boolean,
     downloadedIds: Set<String>,
     isLoadingStream: String?,
     downloadProgress: Map<String, Int>,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
     onPlayClick: (OnlineSong, List<OnlineSong>) -> Unit,
     onDownloadClick: (OnlineSong) -> Unit,
     onExportFileClick: (OnlineSong, String) -> Unit = { _, _ -> },
@@ -646,116 +663,144 @@ fun OnlineResultsList(
     bottomPadding: Dp = 100.dp,
     isLinkSearch: Boolean = false
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-        contentPadding = PaddingValues(bottom = bottomPadding, top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Loading header
-        if (results.loadState.refresh is LoadState.Loading) {
-            item {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = ClayPrimary)
-                }
-            }
-        }
-
-        // Add All button
-        if (results.itemCount > 0 && results.loadState.refresh !is LoadState.Loading) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        if (isLinkSearch) "Matched from YouTube link • ${results.itemCount} songs"
-                        else "${results.itemCount} online results",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isLinkSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (isLinkSearch) FontWeight.SemiBold else FontWeight.Normal
-                    )
-                    TextButton(
-                        onClick = onAddAllClick,
-                        colors = ButtonDefaults.textButtonColors(contentColor = ClayPrimary)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add All to Playlist")
-                    }
-                }
-            }
-        }
-
-        // Error state
-        if (results.loadState.refresh is LoadState.Error) {
-            item {
-                val e = (results.loadState.refresh as LoadState.Error).error
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clayConcave(borderRadius = 40.dp, backgroundColor = MaterialTheme.colorScheme.surface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Filled.WifiOff, contentDescription = null, tint = TextMuted, modifier = Modifier.size(36.dp))
-                    }
-                    Spacer(Modifier.height(24.dp))
-                    Text("Couldn't reach server", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        com.myplayer.app.playback.userErrorMessage("Check your internet connection and try again.", e),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = { results.retry() }, colors = ButtonDefaults.buttonColors(containerColor = ClayPrimary)) { Text("Retry") }
-                }
-            }
-        }
-
-        items(results.itemCount, key = { index -> "${results[index]?.videoId ?: "item"}_$index" }) { index ->
-            val song = results[index] ?: return@items
-            val isDownloaded = song.videoId in downloadedIds
-            val isStreaming = isLoadingStream == song.videoId
-            val isDownloading = isLoadingStream == song.videoId + "_dl" || song.videoId in downloadProgress
- 
-            OnlineSongCard(
-                index = index,
-                song = song,
-                isDownloaded = isDownloaded,
-                isStreaming = isStreaming,
-                isDownloading = isDownloading,
-                isLinkMatch = isLinkSearch && index == 0,
-                onPlayClick = {
-                    val contextSongs = mutableListOf<OnlineSong>()
-                    for (i in 0 until results.itemCount) {
-                        results.peek(i)?.let { contextSongs.add(it) }
-                    }
-                    onPlayClick(song, contextSongs)
-                },
-                onDownloadClick = { onDownloadClick(song) },
-                onExportFileClick = { fmt -> onExportFileClick(song, fmt) },
-                onAddToPlaylistClick = { onAddToPlaylistClick(song) },
-                onAddToQueueClick = { onAddToQueueClick(song) },
-                onRemoveDownloadClick = { onRemoveDownloadClick(song) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Subtle live-typing loading bar while updating results without wiping current list
+        if (isSearching && songs.isNotEmpty()) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = ClayPrimary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
         }
 
-        // Load more indicator
-        if (results.loadState.append is LoadState.Loading) {
-            item {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = ClayPrimary)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            contentPadding = PaddingValues(bottom = bottomPadding, top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Initial loading spinner (only when no results are shown yet)
+            if (isSearching && songs.isEmpty()) {
+                item(key = "initial_loading") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = ClayPrimary)
+                    }
+                }
+            }
+
+            // Error state (only when no results are shown)
+            if (!isSearching && searchError != null && songs.isEmpty()) {
+                item(key = "search_error") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(80.dp)
+                                .clayConcave(borderRadius = 40.dp, backgroundColor = MaterialTheme.colorScheme.surface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.WifiOff, contentDescription = null, tint = TextMuted, modifier = Modifier.size(36.dp))
+                        }
+                        Spacer(Modifier.height(20.dp))
+                        Text(searchError, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(containerColor = ClayPrimary)) { Text("Retry") }
+                    }
+                }
+            }
+
+            // Empty state (finished searching with 0 results and no error)
+            if (!isSearching && searchError == null && songs.isEmpty()) {
+                item(key = "search_empty") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(36.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Filled.SearchOff, contentDescription = null, tint = TextMuted, modifier = Modifier.size(42.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "No results found for \"$query\"",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = onRetry) { Text("Try Again") }
+                    }
+                }
+            }
+
+            // Results header + Add All button
+            if (songs.isNotEmpty()) {
+                item(key = "results_header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isLinkSearch) "Matched from YouTube link • ${songs.size} songs"
+                            else "${songs.size} online results",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isLinkSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (isLinkSearch) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                        TextButton(
+                            onClick = onAddAllClick,
+                            colors = ButtonDefaults.textButtonColors(contentColor = ClayPrimary)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add All to Playlist")
+                        }
+                    }
+                }
+            }
+
+            items(songs.size, key = { index -> "${songs[index].videoId}_$index" }) { index ->
+                val song = songs[index]
+                val isDownloaded = song.videoId in downloadedIds
+                val isStreaming = isLoadingStream == song.videoId
+                val isDownloading = isLoadingStream == song.videoId + "_dl" || song.videoId in downloadProgress
+
+                // Auto-paginate when nearing the end of the list
+                if (hasMoreResults && !isLoadingMore && index >= songs.lastIndex - 3) {
+                    LaunchedEffect(songs.size) { onLoadMore() }
+                }
+
+                OnlineSongCard(
+                    index = index,
+                    song = song,
+                    isDownloaded = isDownloaded,
+                    isStreaming = isStreaming,
+                    isDownloading = isDownloading,
+                    isLinkMatch = isLinkSearch && index == 0,
+                    onPlayClick = { onPlayClick(song, songs) },
+                    onDownloadClick = { onDownloadClick(song) },
+                    onExportFileClick = { fmt -> onExportFileClick(song, fmt) },
+                    onAddToPlaylistClick = { onAddToPlaylistClick(song) },
+                    onAddToQueueClick = { onAddToQueueClick(song) },
+                    onRemoveDownloadClick = { onRemoveDownloadClick(song) }
+                )
+            }
+
+            // Load more spinner
+            if (isLoadingMore) {
+                item(key = "load_more_spinner") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), color = ClayPrimary)
+                    }
                 }
             }
         }

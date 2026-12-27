@@ -86,6 +86,26 @@ class OnlineSearchViewModel @Inject constructor(
         }
     }
 
+    private val _searchSongs = MutableStateFlow<List<OnlineSong>>(emptyList())
+    val searchSongs: StateFlow<List<OnlineSong>> = _searchSongs.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _isLoadingMore = MutableStateFlow(false)
+    val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
+
+    private val _searchError = MutableStateFlow<String?>(null)
+    val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    private val _hasMoreResults = MutableStateFlow(false)
+    val hasMoreResults: StateFlow<Boolean> = _hasMoreResults.asStateFlow()
+
+    private var activeContinuationToken: String? = null
+    private var activeSearchIsBroad: Boolean = false
+    private var activeSearchQuery: String = ""
+    private val _searchTrigger = MutableStateFlow(0)
+
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     val searchResults: Flow<PagingData<OnlineSong>> = _query
         .debounce(500)
@@ -102,6 +122,70 @@ class OnlineSearchViewModel @Inject constructor(
             downloadRepository.getAllDownloads().collect { downloads ->
                 _downloadedIds.value = downloads.map { it.id }.toSet()
             }
+        }
+
+        // Smooth live-typing search: keeps previous results visible while fetching next word,
+        // cancels stale requests automatically, and never gets stuck on infinite loading.
+        @OptIn(FlowPreview::class)
+        viewModelScope.launch {
+            combine(
+                _query.map { it.trim() }.distinctUntilChanged().debounce(260L),
+                _searchTrigger
+            ) { q, _ -> q }
+                .collectLatest { trimmed ->
+                    if (trimmed.isEmpty()) {
+                        activeSearchQuery = ""
+                        activeContinuationToken = null
+                        _searchSongs.value = emptyList()
+                        _isSearching.value = false
+                        _isLoadingMore.value = false
+                        _searchError.value = null
+                        _hasMoreResults.value = false
+                        return@collectLatest
+                    }
+
+                    if (!musicController.isNetworkAvailable()) {
+                        _isSearching.value = false
+                        _isLoadingMore.value = false
+                        _hasMoreResults.value = false
+                        _searchError.value = "No internet connection"
+                        return@collectLatest
+                    }
+
+                    activeSearchQuery = trimmed
+                    activeContinuationToken = null
+                    activeSearchIsBroad = false
+                    _isSearching.value = true
+                    _searchError.value = null
+
+                    try {
+                        val (songs, nextToken, isBroad) = withContext(Dispatchers.IO) {
+                            executeLiveSearch(trimmed)
+                        }
+                        if (activeSearchQuery == trimmed) {
+                            _searchSongs.value = songs
+                            activeContinuationToken = nextToken
+                            activeSearchIsBroad = isBroad
+                            _hasMoreResults.value = !nextToken.isNullOrBlank()
+                            _searchError.value = null
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("OnlineSearchViewModel", "Live search failed for '$trimmed'", e)
+                        if (activeSearchQuery == trimmed) {
+                            _searchError.value = if (!musicController.isNetworkAvailable()) {
+                                "No internet connection"
+                            } else {
+                                "Couldn't load results. Tap Retry to try again."
+                            }
+                        }
+                    } finally {
+                        if (activeSearchQuery == trimmed) {
+                            _isSearching.value = false
+                        }
+                    }
+                }
         }
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -127,13 +211,78 @@ class OnlineSearchViewModel @Inject constructor(
         }
     }
 
+    private suspend fun executeLiveSearch(query: String): Triple<List<OnlineSong>, String?, Boolean> {
+        val ytVideoId = innertubeApi.extractYouTubeVideoId(query)
+        if (ytVideoId != null) {
+            val page = innertubeApi.searchByVideoId(ytVideoId)
+            return Triple(page.songs.distinctBy { it.videoId }, null, false)
+        }
+
+        val filteredPage = innertubeApi.search(query, continuationToken = null, filtered = true)
+        val filteredSongs = filteredPage.songs.distinctBy { it.videoId }
+        if (filteredSongs.size >= 8) {
+            return Triple(filteredSongs, filteredPage.continuationToken, false)
+        }
+
+        // Broaden fallback if curated songs shelf returned fewer than 8 items
+        val broadPage = innertubeApi.search(query, continuationToken = null, filtered = false)
+        val seen = filteredSongs.map { it.videoId }.toHashSet()
+        val merged = filteredSongs + broadPage.songs.filter { seen.add(it.videoId) }
+        val nextToken = broadPage.continuationToken ?: filteredPage.continuationToken
+        val isBroad = broadPage.continuationToken != null
+        return Triple(merged, nextToken, isBroad)
+    }
+
+    fun retrySearch() {
+        _searchTrigger.value = _searchTrigger.value + 1
+    }
+
+    fun loadMoreResults() {
+        val token = activeContinuationToken ?: return
+        val q = activeSearchQuery
+        if (q.isBlank() || _isLoadingMore.value || _isSearching.value) return
+        if (!musicController.isNetworkAvailable()) return
+
+        _isLoadingMore.value = true
+        viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    innertubeApi.search(q, continuationToken = token, filtered = !activeSearchIsBroad)
+                }
+                if (activeSearchQuery == q) {
+                    val existing = _searchSongs.value
+                    val seen = existing.map { it.videoId }.toHashSet()
+                    val appended = page.songs.filter { seen.add(it.videoId) }
+                    _searchSongs.value = existing + appended
+                    activeContinuationToken = page.continuationToken
+                    _hasMoreResults.value = !page.continuationToken.isNullOrBlank() && appended.isNotEmpty()
+                }
+            } catch (e: Exception) {
+                Log.w("OnlineSearchViewModel", "Load more failed for '$q'", e)
+                _hasMoreResults.value = false
+            } finally {
+                _isLoadingMore.value = false
+            }
+        }
+    }
+
     fun onQueryChange(q: String) {
         _query.value = q
+        if (q.trim().isEmpty()) {
+            activeSearchQuery = ""
+            activeContinuationToken = null
+            _searchSongs.value = emptyList()
+            _isSearching.value = false
+            _isLoadingMore.value = false
+            _searchError.value = null
+            _hasMoreResults.value = false
+        }
     }
 
     fun onSearch(q: String) {
         if (q.isBlank()) return
         _query.value = q
+        _searchTrigger.value = _searchTrigger.value + 1
         viewModelScope.launch {
             searchRepository.saveSearch(q)
         }

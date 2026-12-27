@@ -527,26 +527,35 @@ class MusicController @Inject constructor(
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                val dur = mediaController?.duration ?: 0L
+                val ctrl = mediaController
+                val dur = ctrl?.duration ?: 0L
                 if (dur > 0L) {
                     playbackStateManager.updateDuration(dur)
+                    if (isActiveTrackLocal(ctrl)) {
+                        playbackStateManager.updateBufferedPosition(dur)
+                    }
                 }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                val ctrl = mediaController
+                val isLocal = isActiveTrackLocal(ctrl)
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
-                        if (mediaController?.playWhenReady == true) {
+                        if (!isLocal && ctrl?.playWhenReady == true) {
                             playbackStateManager.updateMachineState(PlaybackMachineState.BUFFERING)
                         }
                     }
                     Player.STATE_READY -> {
                         playbackStateManager.updateMachineState(
-                            if (mediaController?.isPlaying == true) PlaybackMachineState.PLAYING else PlaybackMachineState.READY
+                            if (ctrl?.isPlaying == true) PlaybackMachineState.PLAYING else PlaybackMachineState.READY
                         )
-                        val dur = mediaController?.duration ?: 0L
+                        val dur = ctrl?.duration ?: 0L
                         if (dur > 0L) {
                             playbackStateManager.updateDuration(dur)
+                            if (isLocal) {
+                                playbackStateManager.updateBufferedPosition(dur)
+                            }
                         }
                     }
                     Player.STATE_IDLE -> {
@@ -799,6 +808,19 @@ class MusicController @Inject constructor(
         }
     }
 
+    private fun isActiveTrackLocal(ctrl: MediaController?): Boolean {
+        val uriStr = if (Looper.myLooper() == Looper.getMainLooper()) {
+            ctrl?.currentMediaItem?.localConfiguration?.uri?.toString()
+        } else {
+            null
+        }
+        if (!uriStr.isNullOrBlank()) {
+            return uriStr.startsWith("file://") || uriStr.startsWith("content://") || uriStr.startsWith("/")
+        }
+        val curPath = playbackStateManager.currentSong.value?.path
+        return !curPath.isNullOrBlank() && isLocalFilePath(curPath)
+    }
+
     private fun startPositionUpdater() {
         positionJob?.cancel()
         positionJob = scope.launch(Dispatchers.Main.immediate) {
@@ -809,7 +831,9 @@ class MusicController @Inject constructor(
                 if (ctrl != null && ctrl.isConnected) {
                     if (Looper.myLooper() == Looper.getMainLooper()) {
                         val pos = ctrl.currentPosition.coerceAtLeast(0L)
-                        val buf = ctrl.bufferedPosition.coerceAtLeast(pos)
+                        val dur = ctrl.duration.coerceAtLeast(0L)
+                        val isLocal = isActiveTrackLocal(ctrl)
+                        val buf = if (isLocal && dur > 0L) dur else ctrl.bufferedPosition.coerceAtLeast(pos)
                         playbackStateManager.updatePosition(pos)
                         playbackStateManager.updateBufferedPosition(buf)
                         val nowMs = android.os.SystemClock.elapsedRealtime()
@@ -817,7 +841,6 @@ class MusicController @Inject constructor(
                             lastPersistedPosRealtimeMs = nowMs
                             playbackPrefs.edit().putLong(KEY_LAST_SONG_POS, pos).apply()
                         }
-                        val dur = ctrl.duration
                         if (dur > 0L) {
                             playbackStateManager.updateDuration(dur)
                         }
@@ -826,10 +849,11 @@ class MusicController @Inject constructor(
                             val c = mediaController
                             if (c != null && c.isConnected) {
                                 val pos = c.currentPosition.coerceAtLeast(0L)
-                                val buf = c.bufferedPosition.coerceAtLeast(pos)
+                                val dur = c.duration.coerceAtLeast(0L)
+                                val isLocal = isActiveTrackLocal(c)
+                                val buf = if (isLocal && dur > 0L) dur else c.bufferedPosition.coerceAtLeast(pos)
                                 playbackStateManager.updatePosition(pos)
                                 playbackStateManager.updateBufferedPosition(buf)
-                                val dur = c.duration
                                 if (dur > 0L) {
                                     playbackStateManager.updateDuration(dur)
                                 }
@@ -1456,7 +1480,10 @@ class MusicController @Inject constructor(
         }
 
         runOnApplicationThread { controller ->
-            if (controller.mediaItemCount == 0 && _songQueue.isNotEmpty()) {
+            val needsReload = controller.mediaItemCount == 0 ||
+                controller.playbackState == Player.STATE_IDLE ||
+                playbackStateManager.playbackMachineState.value == PlaybackMachineState.FAILED
+            if (needsReload && _songQueue.isNotEmpty()) {
                 val queueSnapshot = synchronized(_songQueue) { _songQueue.toList() }
                 if (queueSnapshot.isEmpty()) return@runOnApplicationThread
                 val targetIdx = currentQueueIndex.coerceIn(0, queueSnapshot.lastIndex)
@@ -1809,6 +1836,12 @@ class MusicController @Inject constructor(
                     }
                     playbackStateManager.updateCurrentSong(songWithArt)
                     playbackStateManager.updatePosition(if (initialPosMs != C.TIME_UNSET) initialPosMs else 0L)
+                    if (!uriStr.isNullOrBlank() && isLocalFilePath(uriStr)) {
+                        val knownDur = songWithArt.duration.takeIf { it > 0L } ?: controller.duration.coerceAtLeast(0L)
+                        if (knownDur > 0L) {
+                            playbackStateManager.updateBufferedPosition(knownDur)
+                        }
+                    }
                     playbackStateManager.updatePlayingState(true)
                 }
             }
@@ -1974,9 +2007,12 @@ class MusicController @Inject constructor(
                 playbackEventBus.emit(PlaybackEvent.AutoplayRequested)
             }
         } else {
+            // Keep currentSong & queue intact so the UI NEVER gets stuck on "No song playing"!
+            playbackStateManager.updatePlayingState(false)
+            playbackStateManager.clearBuffering()
             playbackStateManager.updateMachineState(PlaybackMachineState.FAILED)
             playbackErrorHandler.setCustomError(error)
-            stopPlayback()
+            runOnApplicationThread { it.pause() }
         }
     }
 

@@ -69,6 +69,8 @@ class MusicController @Inject constructor(
 
     private var mediaControllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    @Volatile private var isConnectingController: Boolean = false
+    @Volatile private var pendingControllerAction: ((MediaController) -> Unit)? = null
 
     // Keep a local copy of the queue so we can map MediaItem → SongEntity
     private val _songQueue: MutableList<SongEntity> = java.util.Collections.synchronizedList(mutableListOf<SongEntity>())
@@ -357,6 +359,8 @@ class MusicController @Inject constructor(
             }
             return
         }
+        if (isConnectingController || mediaController?.isConnected == true) return
+        isConnectingController = true
 
         try {
             context.startService(android.content.Intent(context, MusicService::class.java))
@@ -369,6 +373,7 @@ class MusicController @Inject constructor(
                 override fun onDisconnected(controller: MediaController) {
                     Log.w("MusicController", "MediaController disconnected from MusicService session. Rebuilding connection...")
                     mediaController = null
+                    isConnectingController = false
                     scope.launch(Dispatchers.Main.immediate) {
                         delay(500)
                         initializeMediaController()
@@ -379,10 +384,15 @@ class MusicController @Inject constructor(
 
         mediaControllerFuture = future
         future.addListener({
+            isConnectingController = false
             try {
                 mediaController = future.get()
                 setupController()
                 Log.d("MusicController", "MediaController successfully connected to MusicService on thread ${Thread.currentThread().name}")
+                pendingControllerAction?.let { action ->
+                    pendingControllerAction = null
+                    mediaController?.takeIf { it.isConnected }?.let { action(it) }
+                }
             } catch (e: Exception) {
                 Log.e("MusicController", "Failed to connect MediaController", e)
             }
@@ -793,18 +803,20 @@ class MusicController @Inject constructor(
     }
 
     private fun runOnApplicationThread(action: (MediaController) -> Unit) {
-        val controller = mediaController ?: return
+        val execute: () -> Unit = {
+            val c = mediaController
+            if (c != null && c.isConnected) {
+                action(c)
+            } else {
+                // Queue the latest playback action instead of silently dropping it while reconnecting
+                pendingControllerAction = action
+                initializeMediaController()
+            }
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            if (controller.isConnected) {
-                action(controller)
-            }
+            execute()
         } else {
-            Handler(Looper.getMainLooper()).post {
-                val c = mediaController
-                if (c != null && c.isConnected) {
-                    action(c)
-                }
-            }
+            Handler(Looper.getMainLooper()).post(execute)
         }
     }
 

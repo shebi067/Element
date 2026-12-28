@@ -47,19 +47,14 @@ object WhatsNewRepository {
 
     fun getCurrentFeatures(): List<WhatsNewFeature> = listOf(
         WhatsNewFeature(
+            icon = Icons.Filled.PlayArrow,
+            title = "Fixed LTE / Mobile Data Online Playback",
+            description = "Added smart 15-minute circuit-breaker + fast Range verification so carrier-blocked stream clients never stall playback at 0:00 and subsequent tracks resolve immediately via NewPipe."
+        ),
+        WhatsNewFeature(
             icon = Icons.Filled.Shuffle,
-            title = "100% Accurate Shuffle Playback",
-            description = "Shuffled queue now strictly controls every next/previous track across both downloaded and online playlists — never alternating back to the unshuffled arrangement."
-        ),
-        WhatsNewFeature(
-            icon = Icons.Filled.Bolt,
-            title = "3x Faster Online Song Start",
-            description = "Removed extra stream probe roundtrip and lowered initial playback buffer threshold to 350ms so online tracks start playing immediately as soon as loading completes."
-        ),
-        WhatsNewFeature(
-            icon = Icons.Filled.SystemUpdate,
-            title = "Instant Direct In-App Update",
-            description = "Signed with Element's permanent v2 release key — installs directly over v7.5 with zero uninstall."
+            title = "100% Accurate Shuffle Queue",
+            description = "Includes all v7.6 shuffle queue sync fixes and 350ms fast playback startup."
         )
     )
 }

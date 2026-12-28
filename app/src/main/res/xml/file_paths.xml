@@ -4,6 +4,7 @@
     <cache-path name="apk_cache" path="." />
     <external-cache-path name="external_cache" path="." />
     <external-files-path name="myplayer_updates" path="Download/myplayer_updates/" />
+    <external-files-path name="element_updates" path="Download/element_updates/" />
     <external-files-path name="external_files_root" path="." />
     <external-path name="external_files" path="." />
     <files-path name="internal_files" path="." />

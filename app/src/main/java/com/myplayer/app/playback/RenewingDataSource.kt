@@ -28,6 +28,30 @@ class RenewingDataSource(
         private const val BUSY_TRIES = 2
         private const val BUSY_WAIT_MS = 1_500L
         private const val BUSY_WAIT_CAP_MS = 8_000L
+
+        private const val UA_ANDROID_VR =
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        private const val UA_IOS =
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+        private const val UA_ANDROID =
+            "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
+        private const val UA_WEB =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        fun matchingUserAgentForUrl(url: String): String = when {
+            url.contains("c=ANDROID_VR", ignoreCase = true) -> UA_ANDROID_VR
+            url.contains("c=IOS", ignoreCase = true) -> UA_IOS
+            url.contains("c=ANDROID", ignoreCase = true) -> UA_ANDROID
+            else -> UA_WEB
+        }
+    }
+
+    private fun withMatchingClientHeaders(dataSpec: DataSpec): DataSpec {
+        val url = dataSpec.uri.toString()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return dataSpec
+        val mergedHeaders = HashMap(dataSpec.httpRequestHeaders)
+        mergedHeaders["User-Agent"] = matchingUserAgentForUrl(url)
+        return dataSpec.buildUpon().setHttpRequestHeaders(mergedHeaders).build()
     }
 
     override fun addTransferListener(transferListener: TransferListener) {
@@ -35,15 +59,16 @@ class RenewingDataSource(
     }
 
     override fun open(dataSpec: DataSpec): Long {
+        var currentSpec = withMatchingClientHeaders(dataSpec)
         var waits = 0
         while (true) {
             try {
-                return upstream.open(dataSpec)
+                return upstream.open(currentSpec)
             } catch (e: HttpDataSource.HttpDataSourceException) {
                 if (e is HttpDataSource.CleartextNotPermittedException || e.cause is InterruptedIOException) {
                     throw e
                 }
-                val url = dataSpec.uri.toString()
+                val url = currentSpec.uri.toString()
                 val invalidCode = (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
 
                 if (invalidCode == 429) {
@@ -72,8 +97,10 @@ class RenewingDataSource(
                 Log.w(TAG, "Stream HTTP $invalidCode on ${url.take(60)}... Attempting instant URL renewal")
                 val freshUrl = renewStreamUrl(url) ?: throw e
                 runCatching { upstream.close() }
-                val renewedSpec = dataSpec.buildUpon().setUri(Uri.parse(freshUrl)).build()
-                return upstream.open(renewedSpec)
+                currentSpec = withMatchingClientHeaders(
+                    currentSpec.buildUpon().setUri(Uri.parse(freshUrl)).build()
+                )
+                return upstream.open(currentSpec)
             }
         }
     }

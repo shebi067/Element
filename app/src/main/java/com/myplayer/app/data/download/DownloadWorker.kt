@@ -277,7 +277,7 @@ class DownloadWorker @AssistedInject constructor(
             var savedPath = ""
             var fileSize = 0L
 
-            val userAgent = "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
+            val userAgent = com.myplayer.app.playback.RenewingDataSource.matchingUserAgentForUrl(streamUrl)
             val CHUNK_SIZE = 512L * 1024L // 512 KB chunks for reliable download on slow internet
 
             var totalSize = -1L

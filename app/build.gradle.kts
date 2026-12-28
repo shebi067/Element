@@ -61,8 +61,8 @@ android {
         applicationId = "com.element.music"
         minSdk = 28
         targetSdk = 36
-        versionCode = 76
-        versionName = "7.6"
+        versionCode = 77
+        versionName = "7.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

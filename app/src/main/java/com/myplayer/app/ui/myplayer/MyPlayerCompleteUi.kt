@@ -666,26 +666,20 @@ class MyPlayerUiStateHolder(context: Context) {
 
 
 
-    // Player Appearance & Style (Defaulting to RADIAL_MYPLAYER or TURNTABLE - user selectable!)
-
-
-
+    // Player Appearance & Style (Defaulting to the 2nd player style: PlayerStyleMode.DEFAULT)
     var playerStyle by mutableStateOf(
-
-
-
         runCatching {
-
-
-
-            PlayerStyleMode.valueOf(prefs.getString("player_style", PlayerStyleMode.RADIAL_MYPLAYER.name)!!)
-
-
-
-        }.getOrDefault(PlayerStyleMode.RADIAL_MYPLAYER)
-
-
-
+            val migratedToDefaultV74 = prefs.getBoolean("player_style_default_v74_migrated", false)
+            if (!migratedToDefaultV74) {
+                prefs.edit()
+                    .putBoolean("player_style_default_v74_migrated", true)
+                    .putString("player_style", PlayerStyleMode.DEFAULT.name)
+                    .apply()
+                PlayerStyleMode.DEFAULT
+            } else {
+                PlayerStyleMode.valueOf(prefs.getString("player_style", PlayerStyleMode.DEFAULT.name)!!)
+            }
+        }.getOrDefault(PlayerStyleMode.DEFAULT)
     )
 
 

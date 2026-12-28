@@ -1085,6 +1085,137 @@ class InnertubeApi(
     /**
      * Fetches YouTube Music's `FEmusic_moods_and_genres` navigation grid (like OpenTune's `moodsAndGenres()`).
      */
+    /**
+     * Fetches live trending music charts directly from YouTube Music's `FEmusic_charts`
+     * browse endpoint (with automatic live trending search fallback if charts are sparse).
+     */
+    suspend fun fetchTrendingCharts(limit: Int = 24): List<OnlineSong> = withContext(Dispatchers.IO) {
+        val collected = LinkedHashMap<String, OnlineSong>()
+
+        // 1. Primary: Live YouTube Music Charts browse endpoint (`FEmusic_charts`)
+        runCatching {
+            val payload = JSONObject().apply {
+                put("browseId", "FEmusic_charts")
+                put("context", JSONObject().apply {
+                    put("client", JSONObject().apply {
+                        put("clientName", "WEB_REMIX")
+                        put("clientVersion", "1.20240724.00.00")
+                        put("hl", "en")
+                        put("gl", java.util.Locale.getDefault().country.ifBlank { "PK" })
+                    })
+                })
+            }
+            val request = Request.Builder()
+                .url("$BASE_URL/browse?prettyPrint=false")
+                .post(payload.toString().toRequestBody(MEDIA_TYPE_JSON))
+                .addHeader("Content-Type", "application/json")
+                .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                .addHeader("Origin", "https://music.youtube.com")
+                .addHeader("Referer", "https://music.youtube.com/")
+                .build()
+
+            val body = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                okHttpClient.newCall(request).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string() else null
+                }
+            }
+            if (!body.isNullOrBlank()) {
+                extractTrendingSongsFromJson(JSONObject(body), collected, limit)
+            }
+        }.onFailure {
+            Log.w(TAG, "fetchTrendingCharts browse failed: ${it.message}")
+        }
+
+        // 2. Supplement if needed with fresh trending song queries so the shelf is always rich
+        if (collected.size < limit) {
+            val queries = listOf(
+                "trending songs right now",
+                "top viral hits songs",
+                "trending hindi punjabi songs"
+            )
+            for (q in queries) {
+                if (collected.size >= limit) break
+                runCatching {
+                    val page = search(q, filtered = true)
+                    for (song in page.songs) {
+                        if (collected.size >= limit) break
+                        if (song.videoId.isNotBlank() && !collected.containsKey(song.videoId)) {
+                            collected[song.videoId] = song
+                        }
+                    }
+                }
+            }
+        }
+
+        collected.values.take(limit)
+    }
+
+    private fun extractTrendingSongsFromJson(
+        node: Any?,
+        out: LinkedHashMap<String, OnlineSong>,
+        limit: Int
+    ) {
+        if (node == null || out.size >= limit) return
+        when (node) {
+            is JSONObject -> {
+                val responsive = node.optJSONObject("musicResponsiveListItemRenderer")
+                if (responsive != null) {
+                    parseMusicItem(responsive)?.let { song ->
+                        if (song.videoId.isNotBlank() && !out.containsKey(song.videoId)) {
+                            out[song.videoId] = song
+                        }
+                    }
+                    if (out.size >= limit) return
+                }
+                val twoRow = node.optJSONObject("musicTwoRowItemRenderer")
+                if (twoRow != null) {
+                    val vid = twoRow.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("watchEndpoint")
+                        ?.optString("videoId")
+                        ?.takeIf { it.isNotBlank() }
+                    if (vid != null && !out.containsKey(vid)) {
+                        val title = twoRow.optJSONObject("title")
+                            ?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
+                        val artist = twoRow.optJSONObject("subtitle")
+                            ?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
+                            .ifBlank { "Trending Artist" }
+                        val thumb = twoRow.optJSONObject("thumbnailRenderer")
+                            ?.optJSONObject("musicThumbnailRenderer")
+                            ?.optJSONObject("thumbnail")
+                            ?.optJSONArray("thumbnails")
+                            ?.let { arr -> if (arr.length() > 0) arr.optJSONObject(arr.length() - 1)?.optString("url") else null }
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "https://img.youtube.com/vi/$vid/hqdefault.jpg"
+                        if (title.isNotBlank()) {
+                            out[vid] = OnlineSong(
+                                videoId = vid,
+                                title = title,
+                                artist = artist,
+                                thumbnailUrl = thumb,
+                                durationMs = 0L,
+                                durationText = ""
+                            )
+                        }
+                    }
+                    if (out.size >= limit) return
+                }
+                val keys = node.keys()
+                while (keys.hasNext() && out.size < limit) {
+                    val k = keys.next()
+                    if (k != "musicResponsiveListItemRenderer" && k != "musicTwoRowItemRenderer") {
+                        extractTrendingSongsFromJson(node.opt(k), out, limit)
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    if (out.size >= limit) break
+                    extractTrendingSongsFromJson(node.opt(i), out, limit)
+                }
+            }
+        }
+    }
+
     suspend fun fetchMoodsAndGenres(): List<ExploreMoodGenre> = withContext(Dispatchers.IO) {
         if (moodsAndGenresCache.isNotEmpty()) return@withContext moodsAndGenresCache.toList()
         val parsed = mutableListOf<ExploreMoodGenre>()

@@ -166,29 +166,11 @@ class PlaybackRouter @Inject constructor(
                     albumArt = currentRequest.albumArt
                 )
 
-                val hasOnlineItems = requests.any { isOnlineRequest(it) } || currentPath.startsWith("http")
-
-                // For online queues, always keep 1 active item in ExoPlayer so MusicController's
-                // _songQueue handles Shuffle, Repeat-All, Repeat-One, and Next/Prev without index mismatch.
-                val mediaItems = if (hasOnlineItems || requests.size <= 1) {
-                    listOf(currentMediaItem)
-                } else {
-                    requests.mapIndexed { i, r ->
-                        if (i == clampedIndex) {
-                            currentMediaItem
-                        } else {
-                            mediaItemFactory.createMediaItem(
-                                songId = r.songId,
-                                path = r.localUri ?: "",
-                                title = r.title,
-                                artist = r.artist,
-                                albumArt = r.albumArt
-                            )
-                        }
-                    }
-                }
-
-                val targetIndex = if (hasOnlineItems || requests.size <= 1) 0 else clampedIndex
+                // Always keep 1 active item in ExoPlayer so MusicController's _songQueue is the
+                // 100% single source of truth for Shuffle, Repeat-All, Repeat-One, and Next/Prev
+                // across both local/downloaded and online playlists (zero timeline mismatch!).
+                val mediaItems = listOf(currentMediaItem)
+                val targetIndex = 0
 
                 withContext(Dispatchers.Main) {
                     delegate.playMediaItems(mediaItems, targetIndex)

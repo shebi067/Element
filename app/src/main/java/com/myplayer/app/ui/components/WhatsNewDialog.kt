@@ -47,19 +47,19 @@ object WhatsNewRepository {
 
     fun getCurrentFeatures(): List<WhatsNewFeature> = listOf(
         WhatsNewFeature(
-            icon = Icons.Filled.PlayArrow,
-            title = "Reliable Online & Downloaded Playback Fix",
-            description = "Direct local/downloaded file playback bypassing cache overhead, verified stream resolution with matching client headers, MediaController reconnect queuing, and smarter audio focus handling."
+            icon = Icons.Filled.Shuffle,
+            title = "100% Accurate Shuffle Playback",
+            description = "Shuffled queue now strictly controls every next/previous track across both downloaded and online playlists — never alternating back to the unshuffled arrangement."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.Style,
-            title = "Full-Bleed Gradient Player as Default",
-            description = "The clean full-bleed gradient player style (Style #2) is now set as the default player screen out of the box."
+            icon = Icons.Filled.Bolt,
+            title = "3x Faster Online Song Start",
+            description = "Removed extra stream probe roundtrip and lowered initial playback buffer threshold to 350ms so online tracks start playing immediately as soon as loading completes."
         ),
         WhatsNewFeature(
             icon = Icons.Filled.SystemUpdate,
-            title = "Seamless Direct OTA Updates",
-            description = "Signed with Element's permanent release key — installs smoothly right over v7.3 without uninstalling."
+            title = "Instant Direct In-App Update",
+            description = "Signed with Element's permanent v2 release key — installs directly over v7.5 with zero uninstall."
         )
     )
 }

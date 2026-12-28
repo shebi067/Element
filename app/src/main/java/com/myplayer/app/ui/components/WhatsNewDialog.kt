@@ -47,14 +47,14 @@ object WhatsNewRepository {
 
     fun getCurrentFeatures(): List<WhatsNewFeature> = listOf(
         WhatsNewFeature(
-            icon = Icons.Filled.PlayArrow,
-            title = "Fixed LTE / Mobile Data Online Playback",
-            description = "Added smart 15-minute circuit-breaker + fast Range verification so carrier-blocked stream clients never stall playback at 0:00 and subsequent tracks resolve immediately via NewPipe."
+            icon = Icons.Filled.TrendingUp,
+            title = "Trending Now Quick-Play Shelf",
+            description = "Discover fresh trending tracks right on the Home screen in a fast 4-row Quick-Play carousel that refreshes automatically and on tap."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.Shuffle,
-            title = "100% Accurate Shuffle Queue",
-            description = "Includes all v7.6 shuffle queue sync fixes and 350ms fast playback startup."
+            icon = Icons.Filled.DownloadDone,
+            title = "100% Complete Playlist Downloads",
+            description = "Upgraded playlist batch downloads with exact WorkManager UUID tracking, matching client headers, and automatic retry sweeps so no songs are left behind."
         )
     )
 }

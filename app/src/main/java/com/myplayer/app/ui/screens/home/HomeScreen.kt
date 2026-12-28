@@ -116,6 +116,7 @@ import com.myplayer.app.ui.common.AlbumArtImage
 import com.myplayer.app.ui.opentune.OpenTuneDaylistHeroCard
 import com.myplayer.app.ui.opentune.OpenTuneMadeForYouMixesShelf
 import com.myplayer.app.ui.opentune.OpenTuneQuickPicksSection
+import com.myplayer.app.ui.opentune.OpenTuneTrendingNowSection
 import com.myplayer.app.ui.opentune.OpenTuneRecentsBottomSheet
 import com.myplayer.app.ui.opentune.OpenTuneRecognizeDialog
 import com.myplayer.app.ui.opentune.OpenTuneSpeedDialFullDialog
@@ -158,6 +159,8 @@ fun HomeScreen(
     }
 
     val showTasteOnboarding by viewModel.showTasteOnboarding.collectAsStateWithLifecycle()
+    val trendingChartsSongs by viewModel.trendingChartsSongs.collectAsStateWithLifecycle()
+    val isLoadingTrendingCharts by viewModel.isLoadingTrendingCharts.collectAsStateWithLifecycle()
     val selectedLanguages by viewModel.selectedLanguages.collectAsStateWithLifecycle()
     val selectedGenres by viewModel.selectedGenres.collectAsStateWithLifecycle()
     val selectedArtists by viewModel.selectedArtists.collectAsStateWithLifecycle()
@@ -627,6 +630,29 @@ fun HomeScreen(
                         onOpenRecents = { showRecentsSheet = true },
                         onPlayAll = {
                             if (viewModel.playRecommendedSongs(recommendations, 0)) {
+                                onNavigateToNowPlaying()
+                            }
+                        }
+                    )
+                }
+            }
+
+            // ── 3b. Trending Now Quick-Play (4-Row Horizontal Pager, Auto-Refreshing) ──
+            if (trendingChartsSongs.isNotEmpty()) {
+                item(key = "opentune_trending_now") {
+                    OpenTuneTrendingNowSection(
+                        songs = trendingChartsSongs,
+                        currentPlayingId = currentSong?.videoId ?: currentSong?.id,
+                        isRefreshing = isLoadingTrendingCharts,
+                        onPlaySongAt = { index ->
+                            if (viewModel.playRecommendedSongs(trendingChartsSongs, index)) {
+                                onNavigateToNowPlaying()
+                            }
+                        },
+                        onAddToQueue = { reco -> viewModel.addToQueue(reco) },
+                        onRefresh = { viewModel.refreshTrendingCharts() },
+                        onPlayAll = {
+                            if (viewModel.playRecommendedSongs(trendingChartsSongs, 0)) {
                                 onNavigateToNowPlaying()
                             }
                         }

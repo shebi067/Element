@@ -284,6 +284,7 @@ class PlaybackSourceResolver @Inject constructor(
     }
 
     fun renewExpiredUrlBlocking(failedUrl: String): String? {
+        innertubeApi.markDirectClientBlockedForUrl(failedUrl)
         val videoId = urlToVideoId[failedUrl] ?: innertubeApi.findVideoIdForUrl(failedUrl) ?: return null
         innertubeApi.invalidateCachedStreamUrl(videoId)
         streamUrlTimestamps.remove(videoId)

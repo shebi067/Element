@@ -98,21 +98,22 @@ fun MyPlayerInAppUpdateSheet(
     val isDownloading = downloadState is InAppDownloadState.Downloading
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { !isDownloading }
+        confirmValueChange = { true }
     )
 
+    // Sync any already-downloaded APK state without auto-starting a blocking download.
+    // The user sees the "Update available" sheet immediately and decides when to download.
     LaunchedEffect(updateInfo.versionName, updateInfo.apkUrl) {
         inAppUpdateManager.syncExistingDownloadState(updateInfo)
-        if (!updateInfo.apkUrl.isNullOrBlank() &&
-            inAppUpdateManager.downloadState.value is InAppDownloadState.Idle
-        ) {
-            inAppUpdateManager.startDownloadAndInstall(updateInfo, autoInstallOnFinish = true)
-        }
     }
 
     ModalBottomSheet(
         onDismissRequest = {
-            if (!isDownloading) onDismiss()
+            if (isDownloading) {
+                // Keep downloading smoothly in the background without hijacking the screen
+                inAppUpdateManager.setAutoInstallOnFinish(false)
+            }
+            onDismiss()
         },
         sheetState = sheetState,
         containerColor = SheetBg,
@@ -186,14 +187,19 @@ fun MyPlayerInAppUpdateSheet(
                     }
                 }
 
-                if (!isDownloading) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close",
-                            tint = Color.White.copy(alpha = 0.7f)
-                        )
+                IconButton(
+                    onClick = {
+                        if (isDownloading) {
+                            inAppUpdateManager.setAutoInstallOnFinish(false)
+                        }
+                        onDismiss()
                     }
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close",
+                        tint = Color.White.copy(alpha = 0.7f)
+                    )
                 }
             }
 
@@ -394,10 +400,18 @@ fun MyPlayerInAppUpdateSheet(
                     }
                 }
                 is InAppDownloadState.ReadyToInstall -> {
-                    if (st.needsInstallPermission && !inAppUpdateManager.canInstallPackages()) {
+                    if (st.signatureMismatch) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Allow \"Install unknown apps\" for Element, then tap \"Install Here\" again.",
+                            text = "This update uses Element's new permanent release signature. If Android says \"App not updated\", uninstall the old version once and install this APK.",
+                            color = Color(0xFFFFB86C),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    } else if (st.needsInstallPermission && !inAppUpdateManager.canInstallPackages()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Allow \"Install unknown apps\" for Element, then tap \"Install Now\" again.",
                             color = Color(0xFFFFB86C),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -560,14 +574,23 @@ fun MyPlayerInAppUpdateSheet(
                         .clip(RoundedCornerShape(50))
                         .background(CardBg)
                         .border(1.dp, CardBorder, RoundedCornerShape(50))
-                        .clickable(enabled = !isDownloading) {
-                            onSnooze24h?.invoke()
-                            onDismiss()
+                        .clickable {
+                            if (isDownloading) {
+                                inAppUpdateManager.setAutoInstallOnFinish(false)
+                                onDismiss()
+                            } else {
+                                onSnooze24h?.invoke()
+                                onDismiss()
+                            }
                         }
                 ) {
                     Text(
-                        text = if (onSnooze24h != null) "Remind in 24h" else "Later",
-                        color = Color.White.copy(alpha = 0.75f),
+                        text = when {
+                            isDownloading -> "Use App in Background"
+                            onSnooze24h != null -> "Remind in 24h"
+                            else -> "Later"
+                        },
+                        color = Color.White.copy(alpha = 0.85f),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )

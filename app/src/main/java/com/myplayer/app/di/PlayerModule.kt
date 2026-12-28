@@ -357,7 +357,16 @@ class MyPlayerDeckFactory @Inject constructor(
             .setBackBuffer(30_000, false)
             .build()
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(cacheDataSourceFactory)
+        // Bypass SimpleCache for local/downloaded files (file://, content://, /) so local playback
+        // and scrubbing are 100% direct and instant, while HTTP/HTTPS streams use SimpleCache.
+        val localDataSourceFactory = DefaultDataSource.Factory(context)
+        val routingDataSourceFactory = DataSource.Factory {
+            LocalOrCachedDataSource(
+                localDataSource = localDataSourceFactory.createDataSource(),
+                remoteDataSource = cacheDataSourceFactory.createDataSource()
+            )
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(routingDataSourceFactory)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(/* minLoadableRetryCount = */ 6))
 
         val accurateAudioMediaCodecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
@@ -570,5 +579,40 @@ object PlayerModule {
         deckFactory: MyPlayerDeckFactory
     ): ExoPlayer {
         return deckFactory.createExoPlayerDeck(isPrimary = true)
+    }
+}
+
+/**
+ * Routes local/downloaded URIs (`file://`, `content://`, `asset://`, raw paths) directly to
+ * [DefaultDataSource] without touching [SimpleCache], and routes `http://`/`https://` streams
+ * through [CacheDataSource] -> [RenewingDataSource] -> [DefaultHttpDataSource].
+ */
+@OptIn(UnstableApi::class)
+private class LocalOrCachedDataSource(
+    private val localDataSource: DataSource,
+    private val remoteDataSource: DataSource
+) : DataSource {
+    private var active: DataSource = localDataSource
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        localDataSource.addTransferListener(transferListener)
+        remoteDataSource.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val scheme = dataSpec.uri.scheme?.lowercase()
+        active = if (scheme == "http" || scheme == "https") remoteDataSource else localDataSource
+        return active.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        active.read(buffer, offset, length)
+
+    override fun getUri(): Uri? = active.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
+
+    override fun close() {
+        active.close()
     }
 }

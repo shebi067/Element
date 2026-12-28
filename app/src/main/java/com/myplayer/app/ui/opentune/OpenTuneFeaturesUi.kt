@@ -1097,6 +1097,182 @@ fun OpenTuneDaylistHeroCard(
     }
 }
 
+/** Quick-Play 4-Row Horizontal Pager Trending Now Section (auto-refreshing charts, zero platform branding). */
+@Composable
+fun OpenTuneTrendingNowSection(
+    songs: List<RecommendationSong>,
+    currentPlayingId: String?,
+    isRefreshing: Boolean,
+    onPlaySongAt: (Int) -> Unit,
+    onRefresh: () -> Unit,
+    onPlayAll: () -> Unit,
+    modifier: Modifier = Modifier,
+    onAddToQueue: ((RecommendationSong) -> Unit)? = null
+) {
+    val shown = songs.take(20)
+    if (shown.isEmpty()) return
+    val pageCount = (shown.size + 3) / 4
+    val pagerState = rememberPagerState(pageCount = { pageCount })
+
+    Column(modifier = modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "HOT CHARTS • AUTO-UPDATING",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 0.8.sp
+                )
+                Text(
+                    text = "Trending now",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = !isRefreshing,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Refresh trending",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                FilledTonalButton(
+                    onClick = onPlayAll,
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(36.dp)
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Play all", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(66.dp * 4),
+            contentPadding = PaddingValues(start = 20.dp, end = 44.dp),
+            pageSpacing = 12.dp,
+            verticalAlignment = Alignment.Top
+        ) { page ->
+            Column(Modifier.fillMaxWidth()) {
+                val haptic = LocalHapticFeedback.current
+                for (i in page * 4 until minOf(page * 4 + 4, shown.size)) {
+                    val song = shown[i]
+                    val isPlaying = currentPlayingId != null && currentPlayingId == song.videoId
+                    var showMenu by remember { mutableStateOf(false) }
+                    @OptIn(ExperimentalFoundationApi::class)
+                    Box(Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isPlaying) MaterialTheme.colorScheme.surfaceContainerHigh
+                                    else Color.Transparent
+                                )
+                                .combinedClickable(
+                                    onClick = { onPlaySongAt(i) },
+                                    onLongClick = {
+                                        if (onAddToQueue != null) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            showMenu = true
+                                        }
+                                    }
+                                )
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AlbumArtImage(
+                                uri = song.thumbnailUrl,
+                                title = song.title,
+                                artist = song.artist,
+                                size = 48.dp,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = song.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = song.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (onAddToQueue != null) {
+                                IconButton(
+                                    onClick = { showMenu = true },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "Song options",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (onAddToQueue != null) {
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Add to queue") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onAddToQueue(song)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** OpenTune 4-Row Horizontal Pager Quick Picks Section with Recents History button. */
 @Composable
 fun OpenTuneQuickPicksSection(

@@ -125,15 +125,71 @@ class DownloadRepository @Inject constructor(
         if (batchJobs[playlistId]?.isActive == true) return
         val job = scope.launch {
             try {
-                songs.forEachIndexed { index, song ->
-                    _playlistBatchStatus.update { it + (playlistId to (index + 1 to songs.size)) }
-                    val resolved = runCatching { resolveSong(song) }.getOrNull() ?: return@forEachIndexed
-                    if (isDownloaded(resolved.videoId)) return@forEachIndexed
-                    if (!startDownload(resolved)) return@forEachIndexed
-                    withTimeoutOrNull(1500L) {
-                        downloadProgress.first { it.containsKey(resolved.videoId) }
+                val totalCount = songs.size
+                var completedCount = 0
+                var pendingSongs = songs
+                val maxPasses = 3
+
+                for (pass in 1..maxPasses) {
+                    if (pendingSongs.isEmpty()) break
+                    val failedInPass = mutableListOf<PlayableSong.Online>()
+
+                    for (song in pendingSongs) {
+                        val currentStep = (completedCount + 1).coerceAtMost(totalCount)
+                        _playlistBatchStatus.update { it + (playlistId to (currentStep to totalCount)) }
+
+                        // Retry stream resolution up to 2 times in case of transient rate-limit/timeout
+                        var resolved: OnlineSong? = null
+                        for (attempt in 1..2) {
+                            resolved = runCatching { resolveSong(song) }.getOrNull()
+                            if (resolved != null && !resolved.streamUrl.isNullOrBlank()) break
+                            if (attempt < 2) delay(700L)
+                        }
+
+                        if (resolved == null || resolved.streamUrl.isNullOrBlank()) {
+                            failedInPass.add(song)
+                            continue
+                        }
+
+                        if (isDownloaded(resolved.videoId)) {
+                            completedCount++
+                            continue
+                        }
+
+                        val workId = enqueueDownloadWork(resolved)
+                        if (workId == null) {
+                            failedInPass.add(song)
+                            continue
+                        }
+
+                        // Await this exact WorkManager request UUID (avoids stale terminalIds race!)
+                        val finalWorkInfo = withTimeoutOrNull(180_000L) {
+                            WorkManager.getInstance(context)
+                                .getWorkInfoByIdFlow(workId)
+                                .first { info -> info != null && info.state.isFinished }
+                        }
+
+                        val succeeded = finalWorkInfo?.state == WorkInfo.State.SUCCEEDED &&
+                            isDownloaded(resolved.videoId)
+                        if (succeeded) {
+                            completedCount++
+                        } else {
+                            removeDownload(resolved.videoId)
+                            failedInPass.add(song)
+                        }
+
+                        // Small pacing gap to avoid YouTube HTTP 429 on large playlists
+                        delay(150L)
                     }
-                    downloadProgress.first { !it.containsKey(resolved.videoId) }
+
+                    pendingSongs = failedInPass
+                    if (pendingSongs.isNotEmpty() && pass < maxPasses) {
+                        Log.w(
+                            "DownloadRepository",
+                            "[PLAYLIST_DL] Pass $pass finished with ${pendingSongs.size} remaining song(s); retrying..."
+                        )
+                        delay(1500L)
+                    }
                 }
             } finally {
                 batchJobs.remove(playlistId)
@@ -152,11 +208,13 @@ class DownloadRepository @Inject constructor(
     /**
      * Schedules an expedited background download for the given [song] (Offline in-app library).
      */
-    fun startDownload(song: OnlineSong): Boolean {
+    fun startDownload(song: OnlineSong): Boolean = enqueueDownloadWork(song) != null
+
+    private fun enqueueDownloadWork(song: OnlineSong): java.util.UUID? {
         val streamUrl = song.streamUrl
         if (streamUrl.isNullOrBlank()) {
             Log.e("DownloadRepository", "[DOWNLOAD] No stream URL for ${song.videoId}")
-            return false
+            return null
         }
 
         Log.i("DownloadRepository", "[DOWNLOAD] Scheduling expedited download for: ${song.title} (${song.videoId})")
@@ -185,11 +243,11 @@ class DownloadRepository @Inject constructor(
                 request
             )
             Log.i("DownloadRepository", "[DOWNLOAD] Successfully enqueued WorkManager job for: ${song.videoId}")
-            true
+            request.id
         } catch (e: Exception) {
             Log.e("DownloadRepository", "[DOWNLOAD] Failed to enqueue WorkManager job for ${song.videoId}", e)
             removeDownload(song.videoId)
-            false
+            null
         }
     }
 
@@ -483,7 +541,7 @@ class DownloadRepository @Inject constructor(
     }
 
     private suspend fun downloadHttpStreamToFile(videoId: String, streamUrl: String, targetFile: File) {
-        val userAgent = "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
+        val userAgent = com.myplayer.app.playback.RenewingDataSource.matchingUserAgentForUrl(streamUrl)
         val chunkSize = 512L * 1024L
 
         var totalSize = -1L

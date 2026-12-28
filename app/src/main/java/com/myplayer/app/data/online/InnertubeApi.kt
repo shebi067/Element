@@ -899,8 +899,24 @@ class InnertubeApi(
                     com.myplayer.app.data.preferences.StreamQuality.HIGH -> preferred.maxByOrNull { it.bitrate }
                 }
                 if (!picked?.url.isNullOrBlank()) {
-                    Log.i(TAG, "Direct ${spec.name} stream resolved for $videoId (${picked!!.bitrate / 1000} kbps)")
-                    return picked.url
+                    // Quick 1-byte Range probe with matching client UA so we never return a 403/dead URL
+                    val probeReq = Request.Builder()
+                        .url(picked!!.url)
+                        .get()
+                        .addHeader("User-Agent", spec.ua)
+                        .addHeader("Range", "bytes=0-1")
+                        .build()
+                    val probeOk = runCatching {
+                        okHttpClient.newCall(probeReq).execute().use { r ->
+                            r.code == 200 || r.code == 206
+                        }
+                    }.getOrDefault(false)
+                    if (probeOk) {
+                        Log.i(TAG, "Direct ${spec.name} stream verified for $videoId (${picked.bitrate / 1000} kbps)")
+                        return picked.url
+                    } else {
+                        Log.w(TAG, "Direct ${spec.name} stream probe failed for $videoId; trying next client/fallback")
+                    }
                 }
             } catch (e: Exception) {
                 Log.d(TAG, "Direct ${spec.name} player resolution skipped for $videoId: ${e.message}")

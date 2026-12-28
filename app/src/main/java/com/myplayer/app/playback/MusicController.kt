@@ -724,8 +724,8 @@ class MusicController @Inject constructor(
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 super.onShuffleModeEnabledChanged(shuffleModeEnabled)
-                playbackStateManager.updateShuffle(shuffleModeEnabled)
-                saveShuffleMode(shuffleModeEnabled)
+                // Do not let ExoPlayer's internal shuffleModeEnabled = false overwrite user's
+                // shuffle state; _songQueue / _playbackQueue is the single source of truth.
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
@@ -1853,8 +1853,12 @@ class MusicController @Inject constructor(
                         if (knownDur > 0L) {
                             playbackStateManager.updateBufferedPosition(knownDur)
                         }
+                        playbackStateManager.updatePlayingState(true)
+                    } else {
+                        // Keep buffering indicator active until ExoPlayer reaches STATE_READY so
+                        // loading finishes at the exact instant audio begins playing.
+                        playbackStateManager.updateMachineState(PlaybackMachineState.BUFFERING)
                     }
-                    playbackStateManager.updatePlayingState(true)
                 }
             }
         }

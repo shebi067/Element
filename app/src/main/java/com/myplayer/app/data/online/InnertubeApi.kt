@@ -848,6 +848,11 @@ class InnertubeApi(
             )
         )
 
+        // Tight 4.5s timeout per direct client so slow responses fail over immediately
+        val fastClient = okHttpClient.newBuilder()
+            .callTimeout(4500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+
         for (spec in clients) {
             try {
                 val payload = JSONObject().apply {
@@ -871,7 +876,7 @@ class InnertubeApi(
                     .addHeader("X-YouTube-Client-Version", spec.version)
                     .build()
 
-                val body = okHttpClient.newCall(req).execute().use { resp ->
+                val body = fastClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) null else resp.body?.string()
                 } ?: continue
 
@@ -899,24 +904,10 @@ class InnertubeApi(
                     com.myplayer.app.data.preferences.StreamQuality.HIGH -> preferred.maxByOrNull { it.bitrate }
                 }
                 if (!picked?.url.isNullOrBlank()) {
-                    // Quick 1-byte Range probe with matching client UA so we never return a 403/dead URL
-                    val probeReq = Request.Builder()
-                        .url(picked!!.url)
-                        .get()
-                        .addHeader("User-Agent", spec.ua)
-                        .addHeader("Range", "bytes=0-1")
-                        .build()
-                    val probeOk = runCatching {
-                        okHttpClient.newCall(probeReq).execute().use { r ->
-                            r.code == 200 || r.code == 206
-                        }
-                    }.getOrDefault(false)
-                    if (probeOk) {
-                        Log.i(TAG, "Direct ${spec.name} stream verified for $videoId (${picked.bitrate / 1000} kbps)")
-                        return picked.url
-                    } else {
-                        Log.w(TAG, "Direct ${spec.name} stream probe failed for $videoId; trying next client/fallback")
-                    }
+                    // Return immediately without an extra blocking probe roundtrip (saves 0.8-2.5s);
+                    // RenewingDataSource attaches the exact matching client User-Agent & auto-renews on 403.
+                    Log.i(TAG, "Direct ${spec.name} stream resolved for $videoId (${picked!!.bitrate / 1000} kbps)")
+                    return picked.url
                 }
             } catch (e: Exception) {
                 Log.d(TAG, "Direct ${spec.name} player resolution skipped for $videoId: ${e.message}")

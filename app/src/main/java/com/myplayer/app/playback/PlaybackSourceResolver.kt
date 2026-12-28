@@ -71,10 +71,13 @@ class PlaybackSourceResolver @Inject constructor(
                     ?: downloadedSongDao.getById(mappedQuickId)
             } catch (_: Exception) { null }
         }
-        if (downloaded != null && checkLocalFileExists(downloaded.localPath)) {
-            Log.d("PlaybackSourceResolver", "Playing from local downloaded file: ${downloaded.localPath}")
-            _currentAudioQuality.value = losslessStreamResolver.inspectQuality(downloaded.localPath, isLocalFile = true)
-            return downloaded.localPath
+        if (downloaded != null) {
+            val playableLocal = resolvePlayableDownloadedPath(downloaded.localPath, downloaded.title)
+            if (playableLocal != null) {
+                Log.d("PlaybackSourceResolver", "Playing from local downloaded file: $playableLocal")
+                _currentAudioQuality.value = losslessStreamResolver.inspectQuality(playableLocal, isLocalFile = true)
+                return playableLocal
+            }
         }
 
         // 2. Pure local device audio file
@@ -196,6 +199,60 @@ class PlaybackSourceResolver @Inject constructor(
         }
 
         return resolveOnlineStream(cleanId, setCustomError, forceRefresh = false)
+    }
+
+    /**
+     * Resolves a downloaded track's local path, recovering files in public `Music/myplayer`
+     * or `MediaStore` if an old `content://` URI lost grant after an uninstall/reinstall.
+     */
+    private suspend fun resolvePlayableDownloadedPath(savedPath: String, title: String): String? = withContext(Dispatchers.IO) {
+        if (checkLocalFileExists(savedPath)) return@withContext savedPath
+
+        val cleanTitle = title.replace(Regex("[^a-zA-Z0-9\\s._-]"), "").trim()
+        // 1. Check public Music/myplayer folder directly
+        runCatching {
+            val publicDir = File(
+                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC),
+                "myplayer"
+            )
+            if (publicDir.isDirectory) {
+                val match = publicDir.listFiles()?.firstOrNull { f ->
+                    f.isFile && f.length() > 10_000L && (
+                        (cleanTitle.isNotBlank() && f.nameWithoutExtension.contains(cleanTitle, ignoreCase = true)) ||
+                        f.name.equals(File(savedPath).name, ignoreCase = true)
+                    )
+                }
+                if (match != null && checkLocalFileExists(match.absolutePath)) {
+                    return@withContext match.absolutePath
+                }
+            }
+        }
+
+        // 2. Query MediaStore.Audio by DISPLAY_NAME / TITLE
+        if (cleanTitle.isNotBlank()) {
+            runCatching {
+                val projection = arrayOf(android.provider.MediaStore.Audio.Media._ID)
+                val selection = "${android.provider.MediaStore.Audio.Media.DISPLAY_NAME} LIKE ? OR ${android.provider.MediaStore.Audio.Media.TITLE} LIKE ?"
+                val arg = "%${cleanTitle.take(40)}%"
+                context.contentResolver.query(
+                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    arrayOf(arg, arg),
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(0)
+                        val uri = android.content.ContentUris.withAppendedId(
+                            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                            id
+                        ).toString()
+                        if (checkLocalFileExists(uri)) return@withContext uri
+                    }
+                }
+            }
+        }
+        null
     }
 
     private suspend fun checkLocalFileExists(filePath: String): Boolean = withContext(Dispatchers.IO) {

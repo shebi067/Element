@@ -349,8 +349,8 @@ class MyPlayerDeckFactory @Inject constructor(
             .setBufferDurationsMs(
                 /* minBufferMs = */ 25_000,
                 /* maxBufferMs = */ 90_000,
-                /* bufferForPlaybackMs = */ if (isPrimary) 1_200 else 500,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500
+                /* bufferForPlaybackMs = */ if (isPrimary) 350 else 250,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000
             )
             .setTargetBufferBytes(C.LENGTH_UNSET)
             .setPrioritizeTimeOverSizeThresholds(true)

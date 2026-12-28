@@ -47,24 +47,19 @@ object WhatsNewRepository {
 
     fun getCurrentFeatures(): List<WhatsNewFeature> = listOf(
         WhatsNewFeature(
+            icon = Icons.Filled.SystemUpdate,
+            title = "Instant Non-Blocking Update Sheet",
+            description = "Update notifications now appear immediately on launch before downloading, and you can minimize downloads to the background and keep using Element freely."
+        ),
+        WhatsNewFeature(
+            icon = Icons.Filled.Verified,
+            title = "Permanent Release Signing & APK Verification",
+            description = "Every Element release is now signed with a permanent release key and verified before install so future OTA updates install smoothly without 'App not updated' errors."
+        ),
+        WhatsNewFeature(
             icon = Icons.Filled.Bolt,
-            title = "Faster Online Streaming & Smooth Playback",
-            description = "Upgraded continuous streaming pipeline with a deeper playback buffer and fast direct stream resolution to eliminate stalls and prevent stuck player states."
-        ),
-        WhatsNewFeature(
-            icon = Icons.Filled.OfflineBolt,
-            title = "Instant Seek & Full Buffer on Downloaded Songs",
-            description = "Downloaded and local tracks now display a 100% full progress bar immediately and scrub smoothly without buffering spinners."
-        ),
-        WhatsNewFeature(
-            icon = Icons.Filled.Search,
-            title = "Live Search While Typing",
-            description = "Instant live search keeps your current results visible as you type each word, with clean loading indicators and zero blank screens."
-        ),
-        WhatsNewFeature(
-            icon = Icons.Filled.PlaylistAdd,
-            title = "Full Playlist Import Pagination",
-            description = "Import complete Spotify and YouTube playlists across all pages without stopping at the first 100 songs."
+            title = "Smooth Online Streaming & Live Search",
+            description = "Includes all v7.2 streaming, instant downloaded-song seek, live search, and unlimited playlist import improvements."
         )
     )
 }

@@ -125,6 +125,12 @@ class HomeViewModel @Inject constructor(
     private val _isLoadingHotlist = MutableStateFlow(true)
     val isLoadingHotlist: StateFlow<Boolean> = _isLoadingHotlist.asStateFlow()
 
+    private val _trendingChartsSongs = MutableStateFlow<List<RecommendationSong>>(emptyList())
+    val trendingChartsSongs: StateFlow<List<RecommendationSong>> = _trendingChartsSongs.asStateFlow()
+
+    private val _isLoadingTrendingCharts = MutableStateFlow(true)
+    val isLoadingTrendingCharts: StateFlow<Boolean> = _isLoadingTrendingCharts.asStateFlow()
+
     val userName: StateFlow<String> = settingsDataStore.userName
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
@@ -217,6 +223,9 @@ class HomeViewModel @Inject constructor(
             }
             launch {
                 refreshTrendingMusic()
+            }
+            launch {
+                refreshTrendingCharts()
             }
         }
 
@@ -317,11 +326,12 @@ class HomeViewModel @Inject constructor(
             }
         }
 
-        // 5. Periodic auto-refresh every 15 minutes
+        // 5. Periodic auto-refresh every 15 minutes (Quick Picks + Trending Now charts)
         viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(15 * 60 * 1000L)
                 runCatching { refreshAiRecommendations() }
+                runCatching { refreshTrendingCharts() }
             }
         }
     }
@@ -337,6 +347,32 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             youtubeManager.syncYouTubeTasteIntoAi()
             refreshAiRecommendations()
+        }
+    }
+
+    fun refreshTrendingCharts() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isLoadingTrendingCharts.value = true
+            try {
+                val rawTrending = innertubeApi.fetchTrendingCharts(limit = 24)
+                if (rawTrending.isNotEmpty()) {
+                    val mapped = rawTrending.map { s ->
+                        RecommendationSong(
+                            videoId = s.videoId,
+                            title = s.title,
+                            artist = s.artist,
+                            thumbnailUrl = s.thumbnailUrl,
+                            durationMs = s.durationMs
+                        )
+                    }
+                    _trendingChartsSongs.value = mapped
+                    innertubeApi.prefetchVisibleStreams(mapped.take(2).map { it.videoId })
+                }
+            } catch (e: Exception) {
+                Log.w("HomeViewModel", "Failed to fetch live trending charts", e)
+            } finally {
+                _isLoadingTrendingCharts.value = false
+            }
         }
     }
 

@@ -134,8 +134,16 @@ class SmartAudioFocusController(
             pausedByExternalInterruption = false
         }
 
-        if (isCallOrCommunicationModeActive()) {
-            Log.d(TAG, "Call/communication mode active during play request; deferring until call ends")
+        // Only hard-block before focus request when an actual phone call/ringtone is active.
+        // Some OEMs/Bluetooth devices leave AudioManager.mode stuck in MODE_IN_COMMUNICATION;
+        // if Android itself grants AUDIOFOCUS_REQUEST_GRANTED for a user play tap, allow playback!
+        val mode = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+        val isHardCallActive = mode == AudioManager.MODE_RINGTONE ||
+            mode == AudioManager.MODE_IN_CALL ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mode == AudioManager.MODE_CALL_SCREENING)
+
+        if (isHardCallActive) {
+            Log.d(TAG, "Active phone call/ringtone during play request; deferring until call ends")
             requestSystemAudioFocus()
             pausedByExternalInterruption = true
             waitingForExternalStop = true
@@ -146,15 +154,14 @@ class SmartAudioFocusController(
         }
 
         val granted = requestSystemAudioFocus()
-        if (!granted) {
-            if (isCallOrCommunicationModeActive()) {
-                pausedByExternalInterruption = true
-                waitingForExternalStop = true
-                sawExternalAudioActive = true
-                interruptedAtRealtimeMs = SystemClock.elapsedRealtime()
-                startExternalWatcher()
-                return false
-            }
+        if (!granted && isCallOrCommunicationModeActive()) {
+            Log.d(TAG, "Focus denied while communication mode active; deferring until call ends")
+            pausedByExternalInterruption = true
+            waitingForExternalStop = true
+            sawExternalAudioActive = true
+            interruptedAtRealtimeMs = SystemClock.elapsedRealtime()
+            startExternalWatcher()
+            return false
         }
         restoreDuckVolumeIfNeeded()
         return true

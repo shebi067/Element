@@ -679,6 +679,17 @@ class InnertubeApi(
         }
     }
 
+    // Circuit-breaker for direct Innertube clients (e.g. when mobile LTE carrier blocks ANDROID_VR / IOS)
+    @Volatile private var directClientBlockedUntilMs: Long = 0L
+    private val DIRECT_CLIENT_COOLDOWN_MS = 15L * 60L * 1000L // 15 minutes
+
+    fun markDirectClientBlockedForUrl(url: String) {
+        if (url.contains("c=ANDROID_VR", ignoreCase = true) || url.contains("c=IOS", ignoreCase = true)) {
+            directClientBlockedUntilMs = System.currentTimeMillis() + DIRECT_CLIENT_COOLDOWN_MS
+            Log.w(TAG, "Direct Innertube client marked blocked for 15m; using NewPipeExtractor directly")
+        }
+    }
+
     fun findVideoIdForUrl(url: String): String? =
         streamUrlCache.entries.firstOrNull { it.value.url == url }?.key
 
@@ -751,16 +762,24 @@ class InnertubeApi(
         videoId: String,
         targetQuality: com.myplayer.app.data.preferences.StreamQuality = com.myplayer.app.data.preferences.StreamQuality.HIGH
     ): String? {
-        // 1. Primary: Fast Innertube /player API with ANDROID_VR / IOS client (direct unthrottled audio stream in ~300-600ms!)
-        val directInnertubeUrl = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
-            resolveViaDirectInnertubePlayer(videoId, targetQuality)
-        }
-        if (!directInnertubeUrl.isNullOrBlank()) {
-            cacheStreamUrl(videoId, directInnertubeUrl)
-            return directInnertubeUrl
+        // 1. Primary: Fast Innertube /player API with ANDROID_VR / IOS (skipped immediately if
+        //    this network/LTE carrier already failed probe, avoiding 2-4s wasted delay per song!)
+        if (System.currentTimeMillis() >= directClientBlockedUntilMs) {
+            val directInnertubeUrl = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                resolveViaDirectInnertubePlayer(videoId, targetQuality)
+            }
+            if (!directInnertubeUrl.isNullOrBlank()) {
+                cacheStreamUrl(videoId, directInnertubeUrl)
+                return directInnertubeUrl
+            } else {
+                // Direct clients failed or timed out on this network — skip them for 15 minutes
+                // so every subsequent song goes straight to NewPipeExtractor with 0ms wasted delay!
+                directClientBlockedUntilMs = System.currentTimeMillis() + DIRECT_CLIENT_COOLDOWN_MS
+                Log.w(TAG, "Direct Innertube failed on this network; bypassing direct clients for 15m")
+            }
         }
 
-        // 2. Fallback: NewPipeExtractor (handles signature deciphering & age-restricted/ciphered tracks)
+        // 2. Reliable Primary/Fallback: NewPipeExtractor (works across LTE & Wi-Fi with full deciphering)
         return kotlinx.coroutines.withTimeoutOrNull(20_000L) {
             try {
                 Log.i(TAG, "getStreamUrl: Falling back to NewPipeExtractor for $videoId (quality=${targetQuality.name})")
@@ -848,9 +867,13 @@ class InnertubeApi(
             )
         )
 
-        // Tight 4.5s timeout per direct client so slow responses fail over immediately
+        // Tight 2.5s timeout per direct client + 1.8s Range probe so broken LTE streams
+        // never get handed to ExoPlayer (and trigger the 15m circuit-breaker immediately).
         val fastClient = okHttpClient.newBuilder()
-            .callTimeout(4500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(2500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+        val probeClient = okHttpClient.newBuilder()
+            .callTimeout(1800, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
 
         for (spec in clients) {
@@ -904,10 +927,24 @@ class InnertubeApi(
                     com.myplayer.app.data.preferences.StreamQuality.HIGH -> preferred.maxByOrNull { it.bitrate }
                 }
                 if (!picked?.url.isNullOrBlank()) {
-                    // Return immediately without an extra blocking probe roundtrip (saves 0.8-2.5s);
-                    // RenewingDataSource attaches the exact matching client User-Agent & auto-renews on 403.
-                    Log.i(TAG, "Direct ${spec.name} stream resolved for $videoId (${picked!!.bitrate / 1000} kbps)")
-                    return picked.url
+                    // Verify with a fast 1.8s 1-byte Range probe so LTE-blocked 403 URLs NEVER stall ExoPlayer
+                    val probeReq = Request.Builder()
+                        .url(picked!!.url)
+                        .get()
+                        .addHeader("User-Agent", spec.ua)
+                        .addHeader("Range", "bytes=0-1")
+                        .build()
+                    val probeOk = runCatching {
+                        probeClient.newCall(probeReq).execute().use { r ->
+                            r.code == 200 || r.code == 206
+                        }
+                    }.getOrDefault(false)
+                    if (probeOk) {
+                        Log.i(TAG, "Direct ${spec.name} stream verified for $videoId (${picked.bitrate / 1000} kbps)")
+                        return picked.url
+                    } else {
+                        Log.w(TAG, "Direct ${spec.name} stream probe failed on this network for $videoId")
+                    }
                 }
             } catch (e: Exception) {
                 Log.d(TAG, "Direct ${spec.name} player resolution skipped for $videoId: ${e.message}")

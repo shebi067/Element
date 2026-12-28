@@ -46,7 +46,8 @@ sealed interface InAppDownloadState {
     data class ReadyToInstall(
         val apkFile: File,
         val versionName: String,
-        val needsInstallPermission: Boolean = false
+        val needsInstallPermission: Boolean = false,
+        val signatureMismatch: Boolean = false
     ) : InAppDownloadState
     data class Error(val message: String) : InAppDownloadState
 }
@@ -85,9 +86,19 @@ class InAppUpdateManager @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeDownloadJob: Job? = null
+    @Volatile
+    private var autoInstallOnCurrentDownload: Boolean = true
 
     private val _downloadState = MutableStateFlow<InAppDownloadState>(InAppDownloadState.Idle)
     val downloadState: StateFlow<InAppDownloadState> = _downloadState.asStateFlow()
+
+    /**
+     * Allows the UI to disable auto-opening the Android installer when the user
+     * minimizes the update sheet to keep using the app in the background.
+     */
+    fun setAutoInstallOnFinish(enabled: Boolean) {
+        autoInstallOnCurrentDownload = enabled
+    }
 
     init {
         ensureNotificationChannel()
@@ -136,14 +147,73 @@ class InAppUpdateManager @Inject constructor(
         if (activeDownloadJob?.isActive == true) return
         if (isDownloaded(update)) {
             val file = apkFileFor(update)
+            if (!isApkArchiveValid(file)) {
+                runCatching { file.delete() }
+                _downloadState.value = InAppDownloadState.Idle
+                return
+            }
             _downloadState.value = InAppDownloadState.ReadyToInstall(
                 apkFile = file,
                 versionName = update.versionName,
-                needsInstallPermission = !canInstallPackages()
+                needsInstallPermission = !canInstallPackages(),
+                signatureMismatch = hasSignatureMismatch(file)
             )
         } else {
             _downloadState.value = InAppDownloadState.Idle
         }
+    }
+
+    /**
+     * Verifies the downloaded file is a readable Android APK matching this app's package name.
+     */
+    private fun isApkArchiveValid(apkFile: File): Boolean {
+        if (!apkFile.exists() || apkFile.length() < 100_000L) return false
+        return runCatching {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+            info != null && info.packageName == context.packageName
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Returns true if the downloaded APK's signing certificate differs from the installed app's
+     * signing certificate (which causes Android Package Installer to show "App not updated").
+     */
+    @Suppress("DEPRECATION")
+    private fun hasSignatureMismatch(apkFile: File): Boolean {
+        return runCatching {
+            val pm = context.packageManager
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES
+            val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                pm.getPackageInfo(context.packageName, flags)
+            }
+            val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            }
+            val installedSigs = installedInfo.signingInfo?.apkContentsSigners
+                ?.map { it.toCharsString() }?.toSet() ?: return@runCatching false
+            val archiveSigs = archiveInfo?.signingInfo?.apkContentsSigners
+                ?.map { it.toCharsString() }?.toSet() ?: return@runCatching false
+            installedSigs.isNotEmpty() && archiveSigs.isNotEmpty() && installedSigs.intersect(archiveSigs).isEmpty()
+        }.getOrDefault(false)
     }
 
     fun canInstallPackages(): Boolean {
@@ -175,15 +245,18 @@ class InAppUpdateManager @Inject constructor(
      * settings if `REQUEST_INSTALL_PACKAGES` permission hasn't been granted yet.
      */
     fun installApk(apkFile: File, versionName: String = ""): Boolean {
-        if (!apkFile.exists()) {
-            _downloadState.value = InAppDownloadState.Error("Downloaded APK file not found. Tap to download again.")
+        if (!apkFile.exists() || !isApkArchiveValid(apkFile)) {
+            runCatching { apkFile.delete() }
+            _downloadState.value = InAppDownloadState.Error("Downloaded APK is missing or corrupted. Tap to download again.")
             return false
         }
+        val mismatch = hasSignatureMismatch(apkFile)
         if (!canInstallPackages()) {
             _downloadState.value = InAppDownloadState.ReadyToInstall(
                 apkFile = apkFile,
                 versionName = versionName,
-                needsInstallPermission = true
+                needsInstallPermission = true,
+                signatureMismatch = mismatch
             )
             requestInstallPermission()
             return false
@@ -196,12 +269,14 @@ class InAppUpdateManager @Inject constructor(
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             context.startActivity(installIntent)
             _downloadState.value = InAppDownloadState.ReadyToInstall(
                 apkFile = apkFile,
                 versionName = versionName,
-                needsInstallPermission = false
+                needsInstallPermission = false,
+                signatureMismatch = mismatch
             )
             true
         } catch (e: Exception) {
@@ -213,23 +288,29 @@ class InAppUpdateManager @Inject constructor(
     }
 
     /**
-     * Starts downloading the update APK inside the app and automatically triggers installation
+     * Starts downloading the update APK inside the app and optionally triggers installation
      * once the download finishes.
      */
     fun startDownloadAndInstall(update: UpdateInfo, autoInstallOnFinish: Boolean = true) {
+        autoInstallOnCurrentDownload = autoInstallOnFinish
         if (activeDownloadJob?.isActive == true) return
 
         if (isDownloaded(update)) {
             val existing = apkFileFor(update)
-            _downloadState.value = InAppDownloadState.ReadyToInstall(
-                apkFile = existing,
-                versionName = update.versionName,
-                needsInstallPermission = !canInstallPackages()
-            )
-            if (autoInstallOnFinish) {
-                installApk(existing, update.versionName)
+            if (isApkArchiveValid(existing)) {
+                _downloadState.value = InAppDownloadState.ReadyToInstall(
+                    apkFile = existing,
+                    versionName = update.versionName,
+                    needsInstallPermission = !canInstallPackages(),
+                    signatureMismatch = hasSignatureMismatch(existing)
+                )
+                if (autoInstallOnCurrentDownload) {
+                    installApk(existing, update.versionName)
+                }
+                return
+            } else {
+                runCatching { existing.delete() }
             }
-            return
         }
 
         val downloadUrl = update.apkUrl?.takeIf { it.isNotBlank() }
@@ -332,15 +413,22 @@ class InAppUpdateManager @Inject constructor(
                     }
                 }
 
+                if (!isApkArchiveValid(targetApk)) {
+                    runCatching { targetApk.delete() }
+                    throw IllegalStateException("Downloaded APK package is corrupted. Please retry.")
+                }
+
+                val mismatch = hasSignatureMismatch(targetApk)
                 postCompleteNotification(update.versionName, targetApk)
 
                 withContext(Dispatchers.Main) {
                     _downloadState.value = InAppDownloadState.ReadyToInstall(
                         apkFile = targetApk,
                         versionName = update.versionName,
-                        needsInstallPermission = !canInstallPackages()
+                        needsInstallPermission = !canInstallPackages(),
+                        signatureMismatch = mismatch
                     )
-                    if (autoInstallOnFinish) {
+                    if (autoInstallOnCurrentDownload) {
                         installApk(targetApk, update.versionName)
                     }
                 }

@@ -3,7 +3,6 @@ name: Android CI & Release
 on:
   push:
     branches: [ "main" ]
-    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -56,10 +55,12 @@ jobs:
         path: app/build/outputs/apk/release/Element.apk
 
     - name: Publish GitHub Release
-      if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+      if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '' && env.HAS_SIGNING_KEY == 'true'
+      env:
+        HAS_SIGNING_KEY: ${{ secrets.SIGNING_KEY != '' }}
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
-        name: Element ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
+        tag_name: ${{ github.event.inputs.release_tag }}
+        name: Element ${{ github.event.inputs.release_tag }}
         files: app/build/outputs/apk/release/Element.apk
         generate_release_notes: true

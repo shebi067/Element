@@ -47,19 +47,19 @@ object WhatsNewRepository {
 
     fun getCurrentFeatures(): List<WhatsNewFeature> = listOf(
         WhatsNewFeature(
+            icon = Icons.Filled.PlayArrow,
+            title = "Reliable Online & Downloaded Playback Fix",
+            description = "Direct local/downloaded file playback bypassing cache overhead, verified stream resolution with matching client headers, MediaController reconnect queuing, and smarter audio focus handling."
+        ),
+        WhatsNewFeature(
+            icon = Icons.Filled.Style,
+            title = "Full-Bleed Gradient Player as Default",
+            description = "The clean full-bleed gradient player style (Style #2) is now set as the default player screen out of the box."
+        ),
+        WhatsNewFeature(
             icon = Icons.Filled.SystemUpdate,
-            title = "Instant Non-Blocking Update Sheet",
-            description = "Update notifications now appear immediately on launch before downloading, and you can minimize downloads to the background and keep using Element freely."
-        ),
-        WhatsNewFeature(
-            icon = Icons.Filled.Verified,
-            title = "Permanent Release Signing & APK Verification",
-            description = "Every Element release is now signed with a permanent release key and verified before install so future OTA updates install smoothly without 'App not updated' errors."
-        ),
-        WhatsNewFeature(
-            icon = Icons.Filled.Bolt,
-            title = "Smooth Online Streaming & Live Search",
-            description = "Includes all v7.2 streaming, instant downloaded-song seek, live search, and unlimited playlist import improvements."
+            title = "Seamless Direct OTA Updates",
+            description = "Signed with Element's permanent release key — installs smoothly right over v7.3 without uninstalling."
         )
     )
 }

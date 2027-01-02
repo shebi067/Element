@@ -220,7 +220,7 @@ fun TvMainScreen(
                     ) {
                         Icon(Icons.Rounded.Tv, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("MYPLAYER TV", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        Text("ELEMENT TV", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                     }
 
                     TvDestination.values().forEach { tab ->
@@ -817,7 +817,7 @@ private fun TvPhoneRemotePairingContent(lanUrl: String) {
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Control MyPlayer TV From Your Phone", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp)
+            Text("Control Element TV From Your Phone", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp)
             Text(
                 text = "1. Connect your Android or iPhone to the same Wi-Fi network as this TV.\n2. Open this address in your phone browser (or scan the pairing badge):",
                 color = Color.White.copy(alpha = 0.8f),

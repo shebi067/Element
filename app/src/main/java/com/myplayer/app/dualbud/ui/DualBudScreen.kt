@@ -1014,7 +1014,7 @@ private fun DualBudUserManualCard(
                     DualBudManualStep(
                         step = "3",
                         title = "Turn On Dual Bud Mode",
-                        description = "Toggle the switch or power button on. MyPlayer isolates audio channels, sending Song 1 to the Left ear and Song 2 to the Right ear."
+                        description = "Toggle the switch or power button on. Element isolates audio channels, sending Song 1 to the Left ear and Song 2 to the Right ear."
                     )
                     DualBudManualStep(
                         step = "4",

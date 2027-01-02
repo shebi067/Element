@@ -393,7 +393,7 @@ private fun OnlineListenTogetherSection(
                                     type = "text/plain"
                                     putExtra(
                                         Intent.EXTRA_TEXT,
-                                        "Join my Listen Together room on MyPlayer! Room Code: ${ltState.roomCode}"
+                                        "Join my Listen Together room on Element! Room Code: ${ltState.roomCode}"
                                     )
                                 }
                                 context.startActivity(Intent.createChooser(sendIntent, "Share Room Code"))
@@ -757,7 +757,7 @@ private fun LocalWifiSyncSection(
                     ) {
                         Text("HOST MODE (MASTER)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
-                        Text("Room: MyPlayer-${Build.MODEL}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Room: Element-${Build.MODEL}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
 
                         state.localIpAddress?.let { ip ->

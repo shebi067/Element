@@ -861,6 +861,7 @@ private fun SpeedDialSquareTile(
 ) {
     val haptic = LocalHapticFeedback.current
     var showMenu by remember { mutableStateOf(false) }
+    val hasMenuOptions = item.onAddToQueue != null || item.onAddToPlaylist != null || item.onDownloadOffline != null
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
@@ -868,7 +869,7 @@ private fun SpeedDialSquareTile(
             .combinedClickable(
                 onClick = item.onPlay,
                 onLongClick = {
-                    if (item.onAddToQueue != null) {
+                    if (hasMenuOptions) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         showMenu = true
                     }
@@ -905,40 +906,18 @@ private fun SpeedDialSquareTile(
                 .align(Alignment.BottomStart)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         )
-        val hasMenuOptions = item.onAddToQueue != null || item.onAddToPlaylist != null || item.onDownloadOffline != null
         if (hasMenuOptions) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .clickable { showMenu = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "More options",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                OpenTuneSongOptionsMenu(
-                    expanded = showMenu,
-                    onDismiss = { showMenu = false },
-                    isDownloaded = item.isDownloaded,
-                    isDownloading = item.isDownloading,
-                    onAddToQueue = item.onAddToQueue,
-                    onAddToPlaylist = item.onAddToPlaylist,
-                    onDownloadOffline = item.onDownloadOffline,
-                    onExportFile = item.onExportFile,
-                    onRemoveDownload = item.onRemoveDownload
-                )
-            }
+            OpenTuneSongOptionsMenu(
+                expanded = showMenu,
+                onDismiss = { showMenu = false },
+                isDownloaded = item.isDownloaded,
+                isDownloading = item.isDownloading,
+                onAddToQueue = item.onAddToQueue,
+                onAddToPlaylist = item.onAddToPlaylist,
+                onDownloadOffline = item.onDownloadOffline,
+                onExportFile = item.onExportFile,
+                onRemoveDownload = item.onRemoveDownload
+            )
         }
     }
 }

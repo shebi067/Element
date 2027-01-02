@@ -192,7 +192,7 @@ object LyricCardExporter {
         canvas.drawText("♪ Shared via Element", 130f, height - 180f, footerPaint)
 
         val shareDir = File(context.cacheDir, "shared_lyrics").apply { mkdirs() }
-        val outFile = File(shareDir, "myplayer_lyric_card.png")
+        val outFile = File(shareDir, "element_lyric_card.png")
         FileOutputStream(outFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
         }

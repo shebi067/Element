@@ -273,7 +273,7 @@ class DownloadRepository @Inject constructor(
             .replace(Regex(" {2,}"), " ")
             .trim()
             .take(40)
-            .ifBlank { "MyPlayer" }
+            .ifBlank { "Element" }
 
         val displayFileName = "$safeTitle - $safeArtist.$ext"
         var tempSourceFile: File? = null
@@ -308,7 +308,7 @@ class DownloadRepository @Inject constructor(
                 throw IOException("Downloaded audio file is empty")
             }
 
-            var savedDisplayLocation = "${Environment.DIRECTORY_MUSIC}/myplayer/$displayFileName"
+            var savedDisplayLocation = "${Environment.DIRECTORY_MUSIC}/Element/$displayFileName"
             var localPlayablePath: String? = null
 
             // 2. Save ONLY to the configured download/local folder path when set
@@ -377,7 +377,7 @@ class DownloadRepository @Inject constructor(
             // 3. Otherwise save ONE copy to default public Music/myplayer
             if (localPlayablePath == null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val defaultRelPath = "${Environment.DIRECTORY_MUSIC}/myplayer"
+                    val defaultRelPath = "${Environment.DIRECTORY_MUSIC}/Element"
                     val audioUri = writeToMediaStore(
                         sourceFile = stagingFile,
                         title = song.title,
@@ -431,7 +431,7 @@ class DownloadRepository @Inject constructor(
                     id = localId,
                     title = song.title,
                     artist = song.artist,
-                    album = "MyPlayer (${ext.uppercase()})",
+                    album = "Element (${ext.uppercase()})",
                     duration = song.durationMs,
                     path = localPlayablePath!!,
                     albumArt = offlineArtUri?.ifBlank { null } ?: song.thumbnailUrl.ifBlank { null },
@@ -499,7 +499,7 @@ class DownloadRepository @Inject constructor(
                 if (!useDownloadsCollection) {
                     put(MediaStore.Audio.Media.TITLE, title)
                     put(MediaStore.Audio.Media.ARTIST, artist)
-                    put(MediaStore.Audio.Media.ALBUM, "MyPlayer Downloads")
+                    put(MediaStore.Audio.Media.ALBUM, "Element Downloads")
                     put(MediaStore.Audio.Media.IS_MUSIC, 1)
                 }
             }

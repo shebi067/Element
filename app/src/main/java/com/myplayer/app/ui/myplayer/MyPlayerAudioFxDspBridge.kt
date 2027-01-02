@@ -57,8 +57,8 @@ object MyPlayerAudioFxDspBridge {
     /** MyPlayer volume curve (power 2), applied by MyPlayerVolumeSink. */
     @Volatile var exponentialVolumeEnabled: Boolean = false
 
-    // ---- 4. MyPlayer Smooth Crossfade, Crossmix Style & Pause Fade ----
-    @Volatile var crossfadeEnabled: Boolean = true
+    // ---- 4. MyPlayer Smooth Crossfade (Auto-Sync), Crossmix Style & Pause Fade ----
+    @Volatile var crossfadeEnabled: Boolean = false
     @Volatile var manualCrossfadeEnabled: Boolean = false
     @Volatile var crossfadeSeconds: Float = 5.0f
     @Volatile var crossmixStyle: MyPlayerCrossmixStyle = MyPlayerCrossmixStyle.SilkBlend

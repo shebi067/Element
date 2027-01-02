@@ -167,6 +167,14 @@ class HomeViewModel @Inject constructor(
         .map { list -> list.map { it.id }.toSet() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+    val downloadedIds: StateFlow<Set<String>> = downloadedIdSet
+
+    val downloadProgress: StateFlow<Map<String, Int>> = downloadRepository.downloadProgress
+
+    val playlists: StateFlow<List<com.myplayer.app.data.local.entity.PlaylistEntity>> =
+        repository.getAllPlaylists()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val recentSongs: StateFlow<List<SongEntity>> = downloadedEntities
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -630,6 +638,63 @@ class HomeViewModel @Inject constructor(
 
     fun addToQueue(song: OnlineSong) {
         musicController.addToQueue(song)
+    }
+
+    fun addSongToPlaylist(playlistId: Long, song: OnlineSong) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val playable = com.myplayer.app.data.repository.PlayableSong.Online(
+                    id = song.videoId,
+                    title = song.title,
+                    artist = song.artist,
+                    thumbnailUrl = song.thumbnailUrl,
+                    durationMs = song.durationMs
+                )
+                repository.addSongToPlaylist(playlistId, playable, 0)
+            } catch (e: Exception) {
+                Log.e("HomeViewModel", "Failed to add song to playlist $playlistId", e)
+            }
+        }
+    }
+
+    fun downloadSongOffline(song: OnlineSong) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val vid = song.videoId.removePrefix("online://").removePrefix("spotify:").trim()
+                if (vid.isBlank()) return@launch
+                val streamUrl = innertubeApi.getStreamUrl(vid) ?: return@launch
+                downloadRepository.startDownload(song.copy(videoId = vid, streamUrl = streamUrl))
+            } catch (e: Exception) {
+                Log.e("HomeViewModel", "Failed to download song ${song.title}", e)
+            }
+        }
+    }
+
+    fun exportSongAsFile(song: OnlineSong, format: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val vid = song.videoId.removePrefix("online://").removePrefix("spotify:").trim()
+                if (vid.isBlank()) return@launch
+                val streamUrl = innertubeApi.getStreamUrl(vid) ?: return@launch
+                downloadRepository.exportSongToDeviceStorage(
+                    song = song.copy(videoId = vid, streamUrl = streamUrl),
+                    formatExt = format
+                )
+            } catch (e: Exception) {
+                Log.e("HomeViewModel", "Failed to export song ${song.title} as $format", e)
+            }
+        }
+    }
+
+    fun removeDownload(videoId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cleanId = videoId.removePrefix("online://").removePrefix("spotify:").trim()
+                downloadRepository.deleteDownloadById(cleanId)
+            } catch (e: Exception) {
+                Log.e("HomeViewModel", "Failed to remove download $videoId", e)
+            }
+        }
     }
 
     private fun OnlineSong.toSongEntity(): SongEntity {

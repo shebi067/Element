@@ -116,6 +116,7 @@ import com.myplayer.app.ui.common.AlbumArtImage
 import com.myplayer.app.ui.opentune.OpenTuneDaylistHeroCard
 import com.myplayer.app.ui.opentune.OpenTuneMadeForYouMixesShelf
 import com.myplayer.app.ui.opentune.OpenTuneQuickPicksSection
+import com.myplayer.app.ui.opentune.OpenTuneSongOptionsMenu
 import com.myplayer.app.ui.opentune.OpenTuneTrendingNowSection
 import com.myplayer.app.ui.opentune.OpenTuneRecentsBottomSheet
 import com.myplayer.app.ui.opentune.OpenTuneRecognizeDialog
@@ -161,6 +162,82 @@ fun HomeScreen(
     val showTasteOnboarding by viewModel.showTasteOnboarding.collectAsStateWithLifecycle()
     val trendingChartsSongs by viewModel.trendingChartsSongs.collectAsStateWithLifecycle()
     val isLoadingTrendingCharts by viewModel.isLoadingTrendingCharts.collectAsStateWithLifecycle()
+    val homePlaylists by viewModel.playlists.collectAsStateWithLifecycle()
+    val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
+    val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    var homeSongToAddToPlaylist by remember { mutableStateOf<com.myplayer.app.data.online.model.OnlineSong?>(null) }
+
+    fun toOnlineSong(song: SongEntity): com.myplayer.app.data.online.model.OnlineSong {
+        val vid = (song.videoId ?: song.id).removePrefix("online://").removePrefix("spotify:").trim()
+        return com.myplayer.app.data.online.model.OnlineSong(
+            videoId = vid,
+            title = song.title,
+            artist = song.artist,
+            thumbnailUrl = song.albumArt ?: "https://img.youtube.com/vi/$vid/hqdefault.jpg",
+            durationMs = song.duration,
+            durationText = "",
+            streamUrl = "online://$vid"
+        )
+    }
+
+    fun toOnlineSong(reco: com.myplayer.app.data.recommendation.model.RecommendationSong): com.myplayer.app.data.online.model.OnlineSong {
+        return com.myplayer.app.data.online.model.OnlineSong(
+            videoId = reco.videoId,
+            title = reco.title,
+            artist = reco.artist,
+            thumbnailUrl = reco.thumbnailUrl,
+            durationMs = reco.durationMs,
+            durationText = "",
+            streamUrl = "online://${reco.videoId}"
+        )
+    }
+
+    homeSongToAddToPlaylist?.let { targetSong ->
+        AlertDialog(
+            onDismissRequest = { homeSongToAddToPlaylist = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.primary,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
+            title = { Text("Add to Playlist", fontWeight = FontWeight.Bold) },
+            text = {
+                if (homePlaylists.isEmpty()) {
+                    Text("No playlists yet. Create one in Library first.")
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(homePlaylists.size, key = { homePlaylists[it].id }) { idx ->
+                            val pl = homePlaylists[idx]
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable {
+                                        viewModel.addSongToPlaylist(pl.id, targetSong)
+                                        Toast.makeText(context, "Added to ${pl.name}", Toast.LENGTH_SHORT).show()
+                                        homeSongToAddToPlaylist = null
+                                    }
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = pl.name,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { homeSongToAddToPlaylist = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
     val selectedLanguages by viewModel.selectedLanguages.collectAsStateWithLifecycle()
     val selectedGenres by viewModel.selectedGenres.collectAsStateWithLifecycle()
     val selectedArtists by viewModel.selectedArtists.collectAsStateWithLifecycle()
@@ -264,19 +341,27 @@ fun HomeScreen(
         combined
     }
 
-    val speedDialItems = remember(speedDialSongs) {
+    val speedDialItems = remember(speedDialSongs, downloadedIds, downloadProgress) {
         speedDialSongs.mapIndexed { idx, song ->
+            val vid = (song.videoId ?: song.id).removePrefix("online://").removePrefix("spotify:").trim()
+            val onlineItem = toOnlineSong(song)
             OpenTuneSpeedDialItem(
                 id = "sd_${song.id}_$idx",
                 title = song.title,
                 subtitle = song.artist,
                 thumbnailUrl = song.albumArt,
+                isDownloaded = vid in downloadedIds || song.id in downloadedIds,
+                isDownloading = vid in downloadProgress,
                 onPlay = {
                     if (viewModel.playSong(speedDialSongs, idx)) {
                         onNavigateToNowPlaying()
                     }
                 },
-                onAddToQueue = { viewModel.addToQueue(song) }
+                onAddToQueue = { viewModel.addToQueue(song) },
+                onAddToPlaylist = { homeSongToAddToPlaylist = onlineItem },
+                onDownloadOffline = { viewModel.downloadSongOffline(onlineItem) },
+                onExportFile = { fmt -> viewModel.exportSongAsFile(onlineItem, fmt) },
+                onRemoveDownload = { viewModel.removeDownload(vid) }
             )
         }
     }
@@ -621,12 +706,18 @@ fun HomeScreen(
                     OpenTuneQuickPicksSection(
                         songs = recommendations,
                         currentPlayingId = currentSong?.videoId ?: currentSong?.id,
+                        downloadedIds = downloadedIds,
+                        downloadProgress = downloadProgress,
                         onPlaySongAt = { index ->
                             if (viewModel.playRecommendedSongs(recommendations, index)) {
                                 onNavigateToNowPlaying()
                             }
                         },
                         onAddToQueue = { reco -> viewModel.addToQueue(reco) },
+                        onAddToPlaylist = { reco -> homeSongToAddToPlaylist = toOnlineSong(reco) },
+                        onDownloadOffline = { reco -> viewModel.downloadSongOffline(toOnlineSong(reco)) },
+                        onExportFile = { reco, fmt -> viewModel.exportSongAsFile(toOnlineSong(reco), fmt) },
+                        onRemoveDownload = { reco -> viewModel.removeDownload(reco.videoId) },
                         onOpenRecents = { showRecentsSheet = true },
                         onPlayAll = {
                             if (viewModel.playRecommendedSongs(recommendations, 0)) {
@@ -644,12 +735,18 @@ fun HomeScreen(
                         songs = trendingChartsSongs,
                         currentPlayingId = currentSong?.videoId ?: currentSong?.id,
                         isRefreshing = isLoadingTrendingCharts,
+                        downloadedIds = downloadedIds,
+                        downloadProgress = downloadProgress,
                         onPlaySongAt = { index ->
                             if (viewModel.playRecommendedSongs(trendingChartsSongs, index)) {
                                 onNavigateToNowPlaying()
                             }
                         },
                         onAddToQueue = { reco -> viewModel.addToQueue(reco) },
+                        onAddToPlaylist = { reco -> homeSongToAddToPlaylist = toOnlineSong(reco) },
+                        onDownloadOffline = { reco -> viewModel.downloadSongOffline(toOnlineSong(reco)) },
+                        onExportFile = { reco, fmt -> viewModel.exportSongAsFile(toOnlineSong(reco), fmt) },
+                        onRemoveDownload = { reco -> viewModel.removeDownload(reco.videoId) },
                         onRefresh = { viewModel.refreshTrendingCharts() },
                         onPlayAll = {
                             if (viewModel.playRecommendedSongs(trendingChartsSongs, 0)) {
@@ -702,6 +799,8 @@ fun HomeScreen(
 
                 itemsIndexed(jumpBackInSongs, key = { _, song -> "jump_back_${song.id}" }) { index, song ->
                     val isPlaying = currentSong?.id == song.id
+                    val vid = (song.videoId ?: song.id).removePrefix("online://").removePrefix("spotify:").trim()
+                    val onlineItem = toOnlineSong(song)
                     StitchTrackRow(
                         title = song.title,
                         artist = song.artist,
@@ -709,12 +808,18 @@ fun HomeScreen(
                         artUri = song.albumArt,
                         durationMs = song.duration,
                         isPlaying = isPlaying,
+                        isDownloaded = vid in downloadedIds || song.id in downloadedIds,
+                        isDownloading = vid in downloadProgress,
                         modifier = Modifier.padding(horizontal = 12.dp).slidePopIn(index),
                         onClick = {
                             viewModel.playSong(jumpBackInSongs, index)
                             onNavigateToNowPlaying()
                         },
-                        onAddToQueue = { viewModel.addToQueue(song) }
+                        onAddToQueue = { viewModel.addToQueue(song) },
+                        onAddToPlaylist = { homeSongToAddToPlaylist = onlineItem },
+                        onDownloadOffline = { viewModel.downloadSongOffline(onlineItem) },
+                        onExportFile = { fmt -> viewModel.exportSongAsFile(onlineItem, fmt) },
+                        onRemoveDownload = { viewModel.removeDownload(vid) }
                     )
                 }
 
@@ -771,6 +876,7 @@ fun HomeScreen(
             if (recommendations.isNotEmpty()) {
                 itemsIndexed(recommendations.take(12), key = { index, reco -> "${reco.videoId}_$index" }) { index, reco ->
                     val isPlaying = currentSong?.videoId == reco.videoId || currentSong?.id == reco.videoId
+                    val onlineItem = toOnlineSong(reco)
                     StitchTrackRow(
                         title = reco.title,
                         artist = reco.artist,
@@ -778,17 +884,25 @@ fun HomeScreen(
                         artUri = reco.thumbnailUrl,
                         durationMs = reco.durationMs,
                         isPlaying = isPlaying,
+                        isDownloaded = reco.videoId in downloadedIds,
+                        isDownloading = reco.videoId in downloadProgress,
                         modifier = Modifier.padding(horizontal = 12.dp).slidePopIn(index),
                         onClick = {
                             viewModel.playRecommendedSongs(recommendations, index)
                             onNavigateToNowPlaying()
                         },
-                        onAddToQueue = { viewModel.addToQueue(reco) }
+                        onAddToQueue = { viewModel.addToQueue(reco) },
+                        onAddToPlaylist = { homeSongToAddToPlaylist = onlineItem },
+                        onDownloadOffline = { viewModel.downloadSongOffline(onlineItem) },
+                        onExportFile = { fmt -> viewModel.exportSongAsFile(onlineItem, fmt) },
+                        onRemoveDownload = { viewModel.removeDownload(reco.videoId) }
                     )
                 }
             } else if (allSongs.isNotEmpty()) {
                 itemsIndexed(allSongs.take(12), key = { _, s -> s.id }) { index, s ->
                     val isPlaying = currentSong?.id == s.id
+                    val vid = (s.videoId ?: s.id).removePrefix("online://").removePrefix("spotify:").trim()
+                    val onlineItem = toOnlineSong(s)
                     StitchTrackRow(
                         title = s.title,
                         artist = s.artist,
@@ -796,12 +910,18 @@ fun HomeScreen(
                         artUri = s.albumArt,
                         durationMs = s.duration,
                         isPlaying = isPlaying,
+                        isDownloaded = vid in downloadedIds || s.id in downloadedIds,
+                        isDownloading = vid in downloadProgress,
                         modifier = Modifier.padding(horizontal = 12.dp).slidePopIn(index),
                         onClick = {
                             viewModel.playSong(allSongs, index)
                             onNavigateToNowPlaying()
                         },
-                        onAddToQueue = { viewModel.addToQueue(s) }
+                        onAddToQueue = { viewModel.addToQueue(s) },
+                        onAddToPlaylist = { homeSongToAddToPlaylist = onlineItem },
+                        onDownloadOffline = { viewModel.downloadSongOffline(onlineItem) },
+                        onExportFile = { fmt -> viewModel.exportSongAsFile(onlineItem, fmt) },
+                        onRemoveDownload = { viewModel.removeDownload(vid) }
                     )
                 }
             }
@@ -1497,8 +1617,14 @@ private fun StitchTrackRow(
     durationMs: Long,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
     onClick: () -> Unit,
-    onAddToQueue: (() -> Unit)? = null
+    onAddToQueue: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onDownloadOffline: (() -> Unit)? = null,
+    onExportFile: ((String) -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null
 ) {
     Row(
         modifier = modifier
@@ -1595,40 +1721,17 @@ private fun StitchTrackRow(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            DropdownMenu(
+            OpenTuneSongOptionsMenu(
                 expanded = showMenu,
-                onDismissRequest = { showMenu = false }
-            ) {
-                if (onAddToQueue != null) {
-                    DropdownMenuItem(
-                        text = { Text("Add to queue") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onAddToQueue()
-                            Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("Play now") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = null
-                        )
-                    },
-                    onClick = {
-                        showMenu = false
-                        onClick()
-                    }
-                )
-            }
+                onDismiss = { showMenu = false },
+                isDownloaded = isDownloaded,
+                isDownloading = isDownloading,
+                onAddToQueue = onAddToQueue,
+                onAddToPlaylist = onAddToPlaylist,
+                onDownloadOffline = onDownloadOffline,
+                onExportFile = onExportFile,
+                onRemoveDownload = onRemoveDownload
+            )
         }
     }
 }

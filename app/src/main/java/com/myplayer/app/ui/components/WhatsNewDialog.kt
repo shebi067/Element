@@ -47,14 +47,19 @@ object WhatsNewRepository {
 
     fun getCurrentFeatures(): List<WhatsNewFeature> = listOf(
         WhatsNewFeature(
-            icon = Icons.Filled.TrendingUp,
-            title = "Trending Now Quick-Play Shelf",
-            description = "Discover fresh trending tracks right on the Home screen in a fast 4-row Quick-Play carousel that refreshes automatically and on tap."
+            icon = Icons.Filled.Palette,
+            title = "Clean Pure White Accent & Minimal Defaults",
+            description = "Pure White is now the default accent color, with Auto-Sync crossfade (toggleable in Settings) and heavy visual/badge shaders cleanly turned off by default."
         ),
         WhatsNewFeature(
-            icon = Icons.Filled.DownloadDone,
-            title = "100% Complete Playlist Downloads",
-            description = "Upgraded playlist batch downloads with exact WorkManager UUID tracking, matching client headers, and automatic retry sweeps so no songs are left behind."
+            icon = Icons.Filled.SwipeDown,
+            title = "Smooth Style Picker Slide & Universal Swipe-Down",
+            description = "Player Styles now slide smoothly left/right when previewing, and every player style supports swipe-down to minimize."
+        ),
+        WhatsNewFeature(
+            icon = Icons.Filled.MoreVert,
+            title = "Full 3-Dots Menu on Home & Library Sort",
+            description = "Quick Picks, Trending Now, Speed Dial, and Home tracks now have the full song options menu, and Playlists/Downloads/Liked include Sort by Date & Sort by Name."
         )
     )
 }

@@ -27,14 +27,9 @@ import androidx.activity.compose.BackHandler
 
 
 import androidx.compose.foundation.gestures.detectDragGestures
-
-
-
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-
-
-
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 
 
 
@@ -344,6 +339,7 @@ import kotlin.random.Random
 
 
 enum class MyPlayerAccentOption(val label: String, val color: Color) {
+    PURE_WHITE("Pure White", Color(0xFFFFFFFF)),
     NEON_GREEN("Neon Lime", Color(0xFF38E54D)),
     ELECTRIC_PURPLE("Electric Violet", Color(0xFF8B5CF6)),
     OCEAN_CYAN("Ocean Cyan", Color(0xFF38BDF8)),
@@ -354,7 +350,7 @@ enum class MyPlayerAccentOption(val label: String, val color: Color) {
 
 object MyPlayerAppearanceThemeBridge {
     var amoledBlack by mutableStateOf(false)
-    var accentOption by mutableStateOf(MyPlayerAccentOption.NEON_GREEN)
+    var accentOption by mutableStateOf(MyPlayerAccentOption.PURE_WHITE)
 }
 
 val MyPlayerBlack: Color get() = if (ThemeState.isDarkMode) {
@@ -684,16 +680,31 @@ class MyPlayerUiStateHolder(context: Context) {
 
 
 
+    private val migratedDefaultsV79: Boolean = run {
+        val done = prefs.getBoolean("v79_defaults_migrated", false)
+        if (!done) {
+            prefs.edit()
+                .putBoolean("v79_defaults_migrated", true)
+                .putString("accent_option", MyPlayerAccentOption.PURE_WHITE.name)
+                .putBoolean("lyrics_shader", false)
+                .putBoolean("hq_bloom", false)
+                .putBoolean("audio_format_badge", false)
+                .putBoolean("show_sample_rate", false)
+                .putBoolean("anim_canvas", false)
+                .putBoolean("al_auto_xfade", false)
+                .apply()
+        }
+        true
+    }
+
     var lyricsAnimStyle by mutableIntStateOf(prefs.getInt("lyrics_anim_style", 1))
 
-
-
-    var lyricsShader by mutableStateOf(prefs.getBoolean("lyrics_shader", true))
-    var highQualityBloom by mutableStateOf(prefs.getBoolean("hq_bloom", true))
-    var audioFormatBadge by mutableStateOf(prefs.getBoolean("audio_format_badge", true))
-    var showSampleRate by mutableStateOf(prefs.getBoolean("show_sample_rate", true))
+    var lyricsShader by mutableStateOf(prefs.getBoolean("lyrics_shader", false))
+    var highQualityBloom by mutableStateOf(prefs.getBoolean("hq_bloom", false))
+    var audioFormatBadge by mutableStateOf(prefs.getBoolean("audio_format_badge", false))
+    var showSampleRate by mutableStateOf(prefs.getBoolean("show_sample_rate", false))
     var enableYoutubeBg by mutableStateOf(prefs.getBoolean("yt_bg", false))
-    var enableAnimatedCanvas by mutableStateOf(prefs.getBoolean("anim_canvas", true))
+    var enableAnimatedCanvas by mutableStateOf(prefs.getBoolean("anim_canvas", false))
     var canvasWifiOnly by mutableStateOf(prefs.getBoolean("canvas_wifi_only", true))
     var glassBlur by mutableStateOf(prefs.getBoolean("glass_blur", true))
     var progressiveBlur by mutableStateOf(prefs.getBoolean("progressive_blur", true))
@@ -702,8 +713,8 @@ class MyPlayerUiStateHolder(context: Context) {
     var amoledBlack by mutableStateOf(prefs.getBoolean("amoled_black", false))
     var accentOption by mutableStateOf(
         runCatching {
-            MyPlayerAccentOption.valueOf(prefs.getString("accent_option", MyPlayerAccentOption.NEON_GREEN.name)!!)
-        }.getOrDefault(MyPlayerAccentOption.NEON_GREEN)
+            MyPlayerAccentOption.valueOf(prefs.getString("accent_option", MyPlayerAccentOption.PURE_WHITE.name)!!)
+        }.getOrDefault(MyPlayerAccentOption.PURE_WHITE)
     )
 
     // Vibe-Check Pop-Up permanently disabled
@@ -924,7 +935,7 @@ class MyPlayerUiStateHolder(context: Context) {
 
 
 
-    var autoCrossfade by mutableStateOf(true)
+    var autoCrossfade by mutableStateOf(false)
 
 
 
@@ -8251,6 +8262,7 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 ) {
 
     val activeStyle = styleOverride ?: myplayerState.playerStyle
+    val isPreviewMode = styleOverride != null
 
 
 
@@ -9383,10 +9395,12 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
         PlayerStyleMode.RADIAL_MYPLAYER -> {
-
-
-
-            NowPlayingVisual(
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .swipeDownToDismiss(enabled = !isPreviewMode) { latestOnBack() }
+            ) {
+                NowPlayingVisual(
 
 
 
@@ -9501,33 +9515,13 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
                             modifier = Modifier
-
-
-
                                 .fillMaxWidth()
-
-
-
                                 .height(450.dp)
-
-
-
                         )
-
-
-
                     }
-
-
-
                 }
-
-
-
             )
-
-
-
+            }
         }
 
 
@@ -9552,6 +9546,7 @@ fun MyPlayerMultiStyleNowPlayingScreen(
                         .fillMaxWidth()
                         .fillMaxHeight(0.60f)
                         .calibratedPlayerTrackSwipe(
+                            enabled = !isPreviewMode,
                             onSwipeLeftNext = { latestOnNext() },
                             onSwipeRightPrevious = { latestOnPrevious() },
                             onSwipeDownDismiss = { latestOnBack() }
@@ -10340,8 +10335,10 @@ fun MyPlayerMultiStyleNowPlayingScreen(
                         .height(430.dp)
                         .padding(top = 28.dp)
                         .calibratedPlayerTrackSwipe(
+                            enabled = !isPreviewMode,
                             onSwipeLeftNext = { latestOnNext() },
-                            onSwipeRightPrevious = { latestOnPrevious() }
+                            onSwipeRightPrevious = { latestOnPrevious() },
+                            onSwipeDownDismiss = { latestOnBack() }
                         )
                 ) {
 
@@ -11215,8 +11212,10 @@ fun MyPlayerMultiStyleNowPlayingScreen(
                         .fillMaxWidth()
                         .fillMaxHeight(0.66f)
                         .calibratedPlayerTrackSwipe(
+                            enabled = !isPreviewMode,
                             onSwipeLeftNext = { latestOnNext() },
-                            onSwipeRightPrevious = { latestOnPrevious() }
+                            onSwipeRightPrevious = { latestOnPrevious() },
+                            onSwipeDownDismiss = { latestOnBack() }
                         )
                 ) {
 
@@ -11597,33 +11596,13 @@ fun MyPlayerMultiStyleNowPlayingScreen(
 
 
         PlayerStyleMode.TIMELINE, PlayerStyleMode.LYRICS_STAGE -> {
-
-
-
             val isLyricsStage = activeStyle == PlayerStyleMode.LYRICS_STAGE
-
-
-
             Column(
-
-
-
                 modifier = Modifier
-
-
-
                     .fillMaxSize()
-
-
-
+                    .swipeDownToDismiss(enabled = !isPreviewMode) { latestOnBack() }
                     .statusBarsPadding()
-
-
-
                     .navigationBarsPadding()
-
-
-
             ) {
 
 
@@ -16793,11 +16772,50 @@ private fun formatMs(ms: Long): String {
  *   so vertical scrolling or light touches never trigger accidental or opposite skips.
  */
 @Composable
+private fun Modifier.swipeDownToDismiss(
+    enabled: Boolean = true,
+    onDismiss: () -> Unit
+): Modifier {
+    if (!enabled) return this
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    return this.pointerInput(Unit) {
+        val thresholdPx = 92.dp.toPx()
+        var totalDy = 0f
+        var handled = false
+        detectVerticalDragGestures(
+            onDragStart = {
+                totalDy = 0f
+                handled = false
+            },
+            onVerticalDrag = { _, dragAmount ->
+                if (!handled) {
+                    totalDy += dragAmount
+                }
+            },
+            onDragEnd = {
+                if (!handled && totalDy >= thresholdPx) {
+                    handled = true
+                    latestDismiss()
+                }
+                totalDy = 0f
+                handled = false
+            },
+            onDragCancel = {
+                totalDy = 0f
+                handled = false
+            }
+        )
+    }
+}
+
+@Composable
 private fun Modifier.calibratedPlayerTrackSwipe(
+    enabled: Boolean = true,
     onSwipeLeftNext: () -> Unit,
     onSwipeRightPrevious: () -> Unit,
     onSwipeDownDismiss: (() -> Unit)? = null
 ): Modifier {
+    if (!enabled) return this
     val latestNext by rememberUpdatedState(onSwipeLeftNext)
     val latestPrev by rememberUpdatedState(onSwipeRightPrevious)
     val latestDismiss by rememberUpdatedState(onSwipeDownDismiss)

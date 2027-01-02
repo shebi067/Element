@@ -270,7 +270,7 @@ class MeldListenTogetherManager @Inject constructor(
 
         val request = Request.Builder()
             .url(activeServerUrl)
-            .header("User-Agent", "com.myplayer.app")
+            .header("User-Agent", "com.element.music")
             .build()
 
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {

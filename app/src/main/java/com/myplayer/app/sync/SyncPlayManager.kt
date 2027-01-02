@@ -187,7 +187,7 @@ class SyncPlayManager @Inject constructor(
                         Log.d(TAG, "Master PortBound: ${event.port}")
                         updateState { it.copy(boundPort = event.port) }
                         advertiseJob = managerScope.launch {
-                            discovery.advertise("MyPlayer-$displayName", event.port).collect { }
+                            discovery.advertise("Element-$displayName", event.port).collect { }
                         }
                     }
                     is TransportEvent.PeerConnected -> {

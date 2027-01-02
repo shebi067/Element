@@ -117,7 +117,7 @@ class TvRemoteServer(
         <body>
           <div class="card">
             <div style="color:#a855f7;font-weight:800;font-size:12px;letter-spacing:1.5px;margin-bottom:8px;">MYPLAYER TV REMOTE</div>
-            <h2 id="t">${title.ifBlank { "MyPlayer TV Ready" }}</h2>
+            <h2 id="t">${title.ifBlank { "Element TV Ready" }}</h2>
             <p id="a">${artist.ifBlank { "Connected over Wi-Fi LAN" }}</p>
             <div class="row">
               <button onclick="send('prev')">⏮ Prev</button>

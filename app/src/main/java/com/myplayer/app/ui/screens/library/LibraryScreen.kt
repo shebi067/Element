@@ -113,7 +113,9 @@ fun LibraryScreen(
     }
 
     var selectedSection by rememberSaveable { mutableStateOf<LibrarySubPage?>(null) }
+    var sortByDate by rememberSaveable { mutableStateOf(true) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showReplayDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -483,8 +485,76 @@ fun LibraryScreen(
                             Text(if (isScanningLocal) "Scanning" else "Scan", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    IconButton(onClick = { sortAscending = !sortAscending }) {
-                        Icon(Icons.Filled.SwapVert, contentDescription = "Sort", tint = MaterialTheme.colorScheme.onSurface)
+                    Box {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(Icons.Filled.SwapVert, contentDescription = "Sort", tint = MaterialTheme.colorScheme.onSurface)
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                            modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (sortByDate) {
+                                            if (sortAscending) "Sort by Date (Newest)" else "Sort by Date (Oldest)"
+                                        } else "Sort by Date",
+                                        fontWeight = if (sortByDate) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (sortByDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Schedule,
+                                        contentDescription = null,
+                                        tint = if (sortByDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingIcon = if (sortByDate) {
+                                    { Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
+                                } else null,
+                                onClick = {
+                                    if (sortByDate) {
+                                        sortAscending = !sortAscending
+                                    } else {
+                                        sortByDate = true
+                                        sortAscending = true
+                                    }
+                                    showSortMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (!sortByDate) {
+                                            if (sortAscending) "Sort by Name (A-Z)" else "Sort by Name (Z-A)"
+                                        } else "Sort by Name",
+                                        fontWeight = if (!sortByDate) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (!sortByDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.SortByAlpha,
+                                        contentDescription = null,
+                                        tint = if (!sortByDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingIcon = if (!sortByDate) {
+                                    { Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
+                                } else null,
+                                onClick = {
+                                    if (!sortByDate) {
+                                        sortAscending = !sortAscending
+                                    } else {
+                                        sortByDate = false
+                                        sortAscending = true
+                                    }
+                                    showSortMenu = false
+                                }
+                            )
+                        }
                     }
                     IconButton(onClick = { showCreatePlaylistDialog = true }) {
                         Icon(Icons.Filled.Add, contentDescription = "New Playlist", tint = MaterialTheme.colorScheme.primary)
@@ -494,9 +564,14 @@ fun LibraryScreen(
 
             when (activeSubPage) {
                 LibrarySubPage.LIKED -> HybridSongsTab(
-                    songs = remember(favoriteSongs, sortAscending) {
-                        if (sortAscending) favoriteSongs.sortedBy { it.title.lowercase() }
-                        else favoriteSongs.sortedByDescending { it.title.lowercase() }
+                    songs = remember(favoriteSongs, sortByDate, sortAscending) {
+                        if (sortByDate) {
+                            if (sortAscending) favoriteSongs.sortedByDescending { (it as? PlayableSong.Local)?.entity?.dateAdded ?: 0L }
+                            else favoriteSongs.sortedBy { (it as? PlayableSong.Local)?.entity?.dateAdded ?: 0L }
+                        } else {
+                            if (sortAscending) favoriteSongs.sortedBy { it.title.lowercase() }
+                            else favoriteSongs.sortedByDescending { it.title.lowercase() }
+                        }
                     },
                     onPlaySong = onPlaySong,
                     onAddToPlaylist = { songToAddToPlaylist = it },
@@ -505,9 +580,14 @@ fun LibraryScreen(
                     bottomPadding = bottomPadding
                 )
                 LibrarySubPage.DOWNLOADS -> HybridSongsTab(
-                    songs = remember(downloadedSongs, sortAscending) {
-                        if (sortAscending) downloadedSongs.sortedBy { it.title.lowercase() }
-                        else downloadedSongs.sortedByDescending { it.title.lowercase() }
+                    songs = remember(downloadedSongs, sortByDate, sortAscending) {
+                        if (sortByDate) {
+                            if (sortAscending) downloadedSongs.sortedByDescending { (it as? PlayableSong.Downloaded)?.entity?.downloadedAt ?: 0L }
+                            else downloadedSongs.sortedBy { (it as? PlayableSong.Downloaded)?.entity?.downloadedAt ?: 0L }
+                        } else {
+                            if (sortAscending) downloadedSongs.sortedBy { it.title.lowercase() }
+                            else downloadedSongs.sortedByDescending { it.title.lowercase() }
+                        }
                     },
                     onPlaySong = onPlaySong,
                     onAddToPlaylist = { songToAddToPlaylist = it },
@@ -516,9 +596,14 @@ fun LibraryScreen(
                     bottomPadding = bottomPadding
                 )
                 LibrarySubPage.LOCAL -> HybridSongsTab(
-                    songs = remember(localSongs, sortAscending) {
-                        if (sortAscending) localSongs.sortedBy { it.title.lowercase() }
-                        else localSongs.sortedByDescending { it.title.lowercase() }
+                    songs = remember(localSongs, sortByDate, sortAscending) {
+                        if (sortByDate) {
+                            if (sortAscending) localSongs.sortedByDescending { (it as? PlayableSong.Local)?.entity?.dateAdded ?: 0L }
+                            else localSongs.sortedBy { (it as? PlayableSong.Local)?.entity?.dateAdded ?: 0L }
+                        } else {
+                            if (sortAscending) localSongs.sortedBy { it.title.lowercase() }
+                            else localSongs.sortedByDescending { it.title.lowercase() }
+                        }
                     },
                     onPlaySong = onPlaySong,
                     onAddToPlaylist = { songToAddToPlaylist = it },
@@ -537,9 +622,14 @@ fun LibraryScreen(
                     bottomPadding = bottomPadding
                 )
                 LibrarySubPage.PLAYLISTS -> PlaylistsTab(
-                    playlists = remember(playlists, sortAscending) {
-                        if (sortAscending) playlists.sortedByDescending { it.createdAt }
-                        else playlists.sortedBy { it.createdAt }
+                    playlists = remember(playlists, sortByDate, sortAscending) {
+                        if (sortByDate) {
+                            if (sortAscending) playlists.sortedByDescending { it.createdAt }
+                            else playlists.sortedBy { it.createdAt }
+                        } else {
+                            if (sortAscending) playlists.sortedBy { it.name.lowercase() }
+                            else playlists.sortedByDescending { it.name.lowercase() }
+                        }
                     },
                     favoriteSongs = favoriteSongs,
                     playlistStats = playlistStats,

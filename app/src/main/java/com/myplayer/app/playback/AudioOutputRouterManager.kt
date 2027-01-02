@@ -44,20 +44,20 @@ enum class MultiOutputScenario(
     ),
     SCENARIO_1_MYPLAYER_BT_REELS_PHONE(
         id = "myplayer_bt_reels_phone",
-        title = "Scenario 1: MyPlayer on Bluetooth • Reels on Phone Speaker",
-        subtitle = "Locks MyPlayer to Bluetooth Earbuds/Speaker while Reels/YouTube play on Phone Speaker",
+        title = "Scenario 1: Element on Bluetooth • Reels on Phone Speaker",
+        subtitle = "Locks Element to Bluetooth Earbuds/Speaker while Reels/YouTube play on Phone Speaker",
         badge = "BT + Phone"
     ),
     SCENARIO_2_MYPLAYER_SPEAKER_REELS_EARBUDS(
         id = "myplayer_speaker_reels_earbuds",
-        title = "Scenario 2: MyPlayer on Phone/Wired Speaker • Reels on Earbuds",
-        subtitle = "Locks MyPlayer to Phone/AUX/USB Speaker while Reels/YouTube play in Bluetooth Earbuds",
+        title = "Scenario 2: Element on Phone/Wired Speaker • Reels on Earbuds",
+        subtitle = "Locks Element to Phone/AUX/USB Speaker while Reels/YouTube play in Bluetooth Earbuds",
         badge = "Speaker + Buds"
     ),
     SCENARIO_3_DUAL_EXTERNAL_SINKS(
         id = "dual_speaker_and_earbuds",
         title = "Scenario 3: Dual Connected Devices (Speaker + Earbuds Split)",
-        subtitle = "Locks MyPlayer to your Speaker while your Earbuds play Reels/YouTube/Movies",
+        subtitle = "Locks Element to your Speaker while your Earbuds play Reels/YouTube/Movies",
         badge = "Dual Split"
     );
 
@@ -576,7 +576,7 @@ class AudioOutputRouterManager @Inject constructor(
         val pinnedDeviceObj = updatedDevices.firstOrNull { it.isPinnedByMyPlayer }
         val summaryText = when {
             pinnedDeviceObj != null ->
-                "MyPlayer -> ${pinnedDeviceObj.productName}" +
+                "Element -> ${pinnedDeviceObj.productName}" +
                     if (current.ignoreAudioFocus) " • Simultaneous Mode ON" else ""
             current.ignoreAudioFocus ->
                 "System Default Output • Simultaneous Mode ON (Plays with Reels)"
@@ -653,7 +653,7 @@ class AudioOutputRouterManager @Inject constructor(
             if (!silent) {
                 Toast.makeText(
                     appContext,
-                    "Synced MyPlayer & YouTube/Reels audio streams!",
+                    "Synced Element & YouTube/Reels audio streams!",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -885,36 +885,36 @@ class AudioOutputRouterManager @Inject constructor(
         }
         return when (scenario) {
             MultiOutputScenario.DEFAULT_SYSTEM ->
-                if (ignoreFocus) "MyPlayer will keep playing when you open Instagram Reels, YouTube, or Movies."
-                else "Normal mode: MyPlayer pauses automatically when another app plays audio."
+                if (ignoreFocus) "Element will keep playing when you open Instagram Reels, YouTube, or Movies."
+                else "Normal mode: Element pauses automatically when another app plays audio."
 
             MultiOutputScenario.SCENARIO_1_MYPLAYER_BT_REELS_PHONE ->
                 if (pinned != null && (pinned.category == OutputDeviceCategory.BLUETOOTH_A2DP || pinned.category == OutputDeviceCategory.BLUETOOTH_LE)) {
-                    "MyPlayer is locked to ${pinned.productName}! Note: If YouTube/Reels also plays on Bluetooth, tap 'Switch YouTube/Reels to Phone Speaker' inside Scenario 1 and select 'This Phone' — MyPlayer will stay locked on Bluetooth!"
+                    "Element is locked to ${pinned.productName}! Note: If YouTube/Reels also plays on Bluetooth, tap 'Switch YouTube/Reels to Phone Speaker' inside Scenario 1 and select 'This Phone' — Element will stay locked on Bluetooth!"
                 } else {
-                    "Connect your Bluetooth Earbuds/Speaker to lock MyPlayer onto Bluetooth while Reels/YouTube play on Phone Speaker."
+                    "Connect your Bluetooth Earbuds/Speaker to lock Element onto Bluetooth while Reels/YouTube play on Phone Speaker."
                 }
 
             MultiOutputScenario.SCENARIO_2_MYPLAYER_SPEAKER_REELS_EARBUDS ->
                 if (pinned != null) {
                     if (hasBt) {
-                        "100% Active Split! MyPlayer is locked to ${pinned.productName}, while YouTube/Reels automatically play in your Bluetooth Earbuds with Anti-ZigZag Sync enabled."
+                        "100% Active Split! Element is locked to ${pinned.productName}, while YouTube/Reels automatically play in your Bluetooth Earbuds with Anti-ZigZag Sync enabled."
                     } else {
-                        "MyPlayer is locked to ${pinned.productName}. Connect your Bluetooth Earbuds so YouTube/Reels route to your Earbuds automatically."
+                        "Element is locked to ${pinned.productName}. Connect your Bluetooth Earbuds so YouTube/Reels route to your Earbuds automatically."
                     }
                 } else {
-                    "MyPlayer is routed to Phone Speaker while Bluetooth handles YouTube/Reels."
+                    "Element is routed to Phone Speaker while Bluetooth handles YouTube/Reels."
                 }
 
             MultiOutputScenario.SCENARIO_3_DUAL_EXTERNAL_SINKS ->
                 if (externalDevices.size >= 2 && pinned != null) {
                     val otherSinks = externalDevices.filter { it.id != pinned.id }
                     val otherLabel = otherSinks.firstOrNull()?.productName ?: "your second device"
-                    "Dual Device Split Active! MyPlayer is locked to ${pinned.productName}, while $otherLabel plays YouTube/Reels. You can also tap any device below to swap."
+                    "Dual Device Split Active! Element is locked to ${pinned.productName}, while $otherLabel plays YouTube/Reels. You can also tap any device below to swap."
                 } else if (externalDevices.size == 1 && pinned != null) {
-                    "Currently 1 external device (${externalDevices.first().productName}) is active in Android Audio. MyPlayer is routed to ${pinned.productName} so both apps stay separated. Connect your 2nd device (AUX/USB/Dual-BT Speaker) or tap a device below to pin MyPlayer."
+                    "Currently 1 external device (${externalDevices.first().productName}) is active in Android Audio. Element is routed to ${pinned.productName} so both apps stay separated. Connect your 2nd device (AUX/USB/Dual-BT Speaker) or tap a device below to pin Element."
                 } else {
-                    "Connect both your Speaker and Earbuds, then tap your Speaker below to lock MyPlayer to it."
+                    "Connect both your Speaker and Earbuds, then tap your Speaker below to lock Element to it."
                 }
         }
     }
@@ -993,7 +993,7 @@ class AudioOutputRouterManager @Inject constructor(
             if (launched) {
                 Toast.makeText(
                     activityOrContext,
-                    "Select 'This Phone / Speaker' for YouTube/Reels — MyPlayer stays locked to your pinned output!",
+                    "Select 'This Phone / Speaker' for YouTube/Reels — Element stays locked to your pinned output!",
                     Toast.LENGTH_LONG
                 ).show()
                 // Schedule Route Guardian re-assertion while user interacts with the system panel
@@ -1037,7 +1037,7 @@ class AudioOutputRouterManager @Inject constructor(
             if (ok) {
                 Toast.makeText(
                     activityOrContext,
-                    "Turn on Separate App Sound -> Select MyPlayer -> Bluetooth Device",
+                    "Turn on Separate App Sound -> Select Element -> Bluetooth Device",
                     Toast.LENGTH_LONG
                 ).show()
                 return

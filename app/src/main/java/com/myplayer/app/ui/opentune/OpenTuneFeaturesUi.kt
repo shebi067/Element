@@ -70,15 +70,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
@@ -94,6 +98,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Speaker
@@ -534,9 +539,135 @@ data class OpenTuneSpeedDialItem(
     val subtitle: String,
     val thumbnailUrl: String?,
     val isArtist: Boolean = false,
+    val isDownloaded: Boolean = false,
+    val isDownloading: Boolean = false,
     val onPlay: () -> Unit,
-    val onAddToQueue: (() -> Unit)? = null
+    val onAddToQueue: (() -> Unit)? = null,
+    val onAddToPlaylist: (() -> Unit)? = null,
+    val onDownloadOffline: (() -> Unit)? = null,
+    val onExportFile: ((String) -> Unit)? = null,
+    val onRemoveDownload: (() -> Unit)? = null
 )
+
+@Composable
+fun OpenTuneSongOptionsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
+    onAddToQueue: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onDownloadOffline: (() -> Unit)? = null,
+    onExportFile: ((String) -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+    ) {
+        if (onAddToQueue != null) {
+            DropdownMenuItem(
+                text = { Text("Add to queue", color = MaterialTheme.colorScheme.onSurface) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onAddToQueue()
+                    Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+        if (onAddToPlaylist != null) {
+            DropdownMenuItem(
+                text = { Text("Add to Playlist", color = MaterialTheme.colorScheme.onSurface) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onAddToPlaylist()
+                }
+            )
+        }
+        if (onDownloadOffline != null && !isDownloaded && !isDownloading) {
+            DropdownMenuItem(
+                text = { Text("Download Offline (In-App)", color = MaterialTheme.colorScheme.onSurface) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onDownloadOffline()
+                    Toast.makeText(context, "Downloading offline...", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+        if (onExportFile != null) {
+            DropdownMenuItem(
+                text = { Text("Download MP3 File (Save to Phone)", color = MaterialTheme.colorScheme.onSurface) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.AudioFile,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onExportFile("mp3")
+                    Toast.makeText(context, "Saving MP3 to phone...", Toast.LENGTH_SHORT).show()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Download M4A File (Save to Phone)", color = MaterialTheme.colorScheme.onSurface) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.SaveAlt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onExportFile("m4a")
+                    Toast.makeText(context, "Saving M4A to phone...", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+        if (onRemoveDownload != null && isDownloaded) {
+            DropdownMenuItem(
+                text = { Text("Remove Download", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onRemoveDownload()
+                    Toast.makeText(context, "Download removed", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
+}
 
 @Composable
 private fun AddToQueueDropdownMenu(
@@ -544,26 +675,11 @@ private fun AddToQueueDropdownMenu(
     onDismiss: () -> Unit,
     onAddToQueue: () -> Unit
 ) {
-    val context = LocalContext.current
-    DropdownMenu(
+    OpenTuneSongOptionsMenu(
         expanded = expanded,
-        onDismissRequest = onDismiss
-    ) {
-        DropdownMenuItem(
-            text = { Text("Add to queue") },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                    contentDescription = null
-                )
-            },
-            onClick = {
-                onDismiss()
-                onAddToQueue()
-                Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
+        onDismiss = onDismiss,
+        onAddToQueue = onAddToQueue
+    )
 }
 
 @Composable
@@ -789,12 +905,40 @@ private fun SpeedDialSquareTile(
                 .align(Alignment.BottomStart)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         )
-        if (item.onAddToQueue != null) {
-            AddToQueueDropdownMenu(
-                expanded = showMenu,
-                onDismiss = { showMenu = false },
-                onAddToQueue = item.onAddToQueue
-            )
+        val hasMenuOptions = item.onAddToQueue != null || item.onAddToPlaylist != null || item.onDownloadOffline != null
+        if (hasMenuOptions) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .clickable { showMenu = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "More options",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                OpenTuneSongOptionsMenu(
+                    expanded = showMenu,
+                    onDismiss = { showMenu = false },
+                    isDownloaded = item.isDownloaded,
+                    isDownloading = item.isDownloading,
+                    onAddToQueue = item.onAddToQueue,
+                    onAddToPlaylist = item.onAddToPlaylist,
+                    onDownloadOffline = item.onDownloadOffline,
+                    onExportFile = item.onExportFile,
+                    onRemoveDownload = item.onRemoveDownload
+                )
+            }
         }
     }
 }
@@ -1107,7 +1251,13 @@ fun OpenTuneTrendingNowSection(
     onRefresh: () -> Unit,
     onPlayAll: () -> Unit,
     modifier: Modifier = Modifier,
-    onAddToQueue: ((RecommendationSong) -> Unit)? = null
+    downloadedIds: Set<String> = emptySet(),
+    downloadProgress: Map<String, Int> = emptyMap(),
+    onAddToQueue: ((RecommendationSong) -> Unit)? = null,
+    onAddToPlaylist: ((RecommendationSong) -> Unit)? = null,
+    onDownloadOffline: ((RecommendationSong) -> Unit)? = null,
+    onExportFile: ((RecommendationSong, String) -> Unit)? = null,
+    onRemoveDownload: ((RecommendationSong) -> Unit)? = null
 ) {
     val shown = songs.take(20)
     if (shown.isEmpty()) return
@@ -1237,33 +1387,31 @@ fun OpenTuneTrendingNowSection(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (onAddToQueue != null) {
-                                IconButton(
-                                    onClick = { showMenu = true },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.MoreVert,
-                                        contentDescription = "Song options",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
+                            if (onAddToQueue != null || onAddToPlaylist != null || onDownloadOffline != null) {
+                                Box {
+                                    IconButton(
+                                        onClick = { showMenu = true },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.MoreVert,
+                                            contentDescription = "Song options",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    OpenTuneSongOptionsMenu(
+                                        expanded = showMenu,
+                                        onDismiss = { showMenu = false },
+                                        isDownloaded = song.videoId in downloadedIds,
+                                        isDownloading = song.videoId in downloadProgress,
+                                        onAddToQueue = onAddToQueue?.let { cb -> { cb(song) } },
+                                        onAddToPlaylist = onAddToPlaylist?.let { cb -> { cb(song) } },
+                                        onDownloadOffline = onDownloadOffline?.let { cb -> { cb(song) } },
+                                        onExportFile = onExportFile?.let { cb -> { fmt -> cb(song, fmt) } },
+                                        onRemoveDownload = onRemoveDownload?.let { cb -> { cb(song) } }
                                     )
                                 }
-                            }
-                        }
-                        if (onAddToQueue != null) {
-                            DropdownMenu(
-                                expanded = showMenu,
-                                onDismissRequest = { showMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Add to queue") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
-                                    onClick = {
-                                        showMenu = false
-                                        onAddToQueue(song)
-                                    }
-                                )
                             }
                         }
                     }
@@ -1282,7 +1430,13 @@ fun OpenTuneQuickPicksSection(
     onOpenRecents: () -> Unit,
     onPlayAll: () -> Unit,
     modifier: Modifier = Modifier,
-    onAddToQueue: ((RecommendationSong) -> Unit)? = null
+    downloadedIds: Set<String> = emptySet(),
+    downloadProgress: Map<String, Int> = emptyMap(),
+    onAddToQueue: ((RecommendationSong) -> Unit)? = null,
+    onAddToPlaylist: ((RecommendationSong) -> Unit)? = null,
+    onDownloadOffline: ((RecommendationSong) -> Unit)? = null,
+    onExportFile: ((RecommendationSong, String) -> Unit)? = null,
+    onRemoveDownload: ((RecommendationSong) -> Unit)? = null
 ) {
     val shown = songs.take(20)
     if (shown.isEmpty()) return
@@ -1412,21 +1566,33 @@ fun OpenTuneQuickPicksSection(
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp).padding(end = 4.dp)
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = "Play",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(20.dp)
-                                )
                             }
-                        }
-                        if (onAddToQueue != null) {
-                            AddToQueueDropdownMenu(
-                                expanded = showMenu,
-                                onDismiss = { showMenu = false },
-                                onAddToQueue = { onAddToQueue(song) }
-                            )
+                            if (onAddToQueue != null || onAddToPlaylist != null || onDownloadOffline != null) {
+                                Box {
+                                    IconButton(
+                                        onClick = { showMenu = true },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.MoreVert,
+                                            contentDescription = "More options",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    OpenTuneSongOptionsMenu(
+                                        expanded = showMenu,
+                                        onDismiss = { showMenu = false },
+                                        isDownloaded = song.videoId in downloadedIds,
+                                        isDownloading = song.videoId in downloadProgress,
+                                        onAddToQueue = onAddToQueue?.let { cb -> { cb(song) } },
+                                        onAddToPlaylist = onAddToPlaylist?.let { cb -> { cb(song) } },
+                                        onDownloadOffline = onDownloadOffline?.let { cb -> { cb(song) } },
+                                        onExportFile = onExportFile?.let { cb -> { fmt -> cb(song, fmt) } },
+                                        onRemoveDownload = onRemoveDownload?.let { cb -> { cb(song) } }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1891,7 +2057,7 @@ fun OpenTuneRecognizeDialog(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "OpenTune Shazam Audio Fingerprint Engine",
+                            text = "Element Audio Fingerprint Engine",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -214,7 +214,7 @@ private val SETTINGS_CATEGORY_LIST = listOf(
     SettingsCategoryMeta(
         key = "player",
         title = "Player & Navigation",
-        summary = "6 signature player styles, OpenTune vs Classic MiniPlayer and dock bar",
+        summary = "6 signature player styles, Glass Pill vs Classic MiniPlayer and dock bar",
         icon = Icons.Filled.Album
     ),
     SettingsCategoryMeta(
@@ -1212,6 +1212,34 @@ fun SettingsScreen(
             categoryKey = "playback",
             categoryTitle = "Playback & SponsorBlock",
             groupTitle = "Between songs",
+            title = "Auto-Sync (Song Transition Crossfade)",
+            summary = "Smoothly blend the end of each song into the start of the next song",
+            render = {
+                OpenTuneToggleRow(
+                    title = "Auto-Sync (Smooth Crossfade)",
+                    summary = "Blend the end of a song smoothly into the next track (OFF by default)",
+                    icon = Icons.Filled.GraphicEq,
+                    checked = myplayerState?.autoCrossfade ?: MyPlayerAudioFxDspBridge.crossfadeEnabled,
+                    onChange = { enabled ->
+                        myplayerState?.let { st ->
+                            st.autoCrossfade = enabled
+                            st.saveAudioLabToPrefs()
+                        }
+                        MyPlayerAudioFxDspBridge.crossfadeEnabled = enabled
+                        context.getSharedPreferences("myplayer_ui_prefs", android.content.Context.MODE_PRIVATE)
+                            .edit().putBoolean("al_auto_xfade", enabled).apply()
+                        MyPlayerAudioFxDspBridge.onUpdateCrossfadeConfig?.invoke(
+                            enabled,
+                            MyPlayerAudioFxDspBridge.crossfadeSeconds.toInt().coerceIn(1, 12)
+                        )
+                    }
+                )
+            }
+        ),
+        SearchableSettingEntry(
+            categoryKey = "playback",
+            categoryTitle = "Playback & SponsorBlock",
+            groupTitle = "Between songs",
             title = "Automix & Crossfade",
             summary = "Configure equal-power DJ crossfade & transition duration in Audio FX Lab",
             render = {
@@ -1325,20 +1353,20 @@ fun SettingsScreen(
             groupTitle = "MiniPlayer design",
             title = "MiniPlayer Style",
             summary = if (OpenTuneUiPrefs.useOpenTuneMiniPlayer) {
-                "OpenTune Sleek Glass MiniPlayer (Circular progress ring around Play)"
+                "Element Sleek Glass MiniPlayer (Circular progress ring around Play)"
             } else {
                 "Element Classic MiniPlayer"
             },
             render = {
                 OpenTuneSettingRow(
                     title = "MiniPlayer Style",
-                    summary = "Choose between OpenTune's glass pill miniplayer or Element's classic bar",
+                    summary = "Choose between Element's glass pill miniplayer or classic bar",
                     icon = Icons.Filled.Album,
                     below = {
                         OpenTunePillSegmented(
                             options = listOf(true, false),
                             selected = OpenTuneUiPrefs.useOpenTuneMiniPlayer,
-                            label = { isOpenTune -> if (isOpenTune) "OpenTune Glass" else "Element Classic" },
+                            label = { isOpenTune -> if (isOpenTune) "Element Glass" else "Element Classic" },
                             onSelect = { isOpenTune ->
                                 OpenTuneUiPrefs.useOpenTuneMiniPlayer = isOpenTune
                                 OpenTuneUiPrefs.save(context)
@@ -1512,7 +1540,7 @@ fun SettingsScreen(
             groupTitle = "Downloads",
             title = "Set Download Folder Path",
             summary = if (downloadFolderUri.isNullOrBlank()) {
-                "Default: Local Folder or Music/myplayer (Tap to choose custom folder)"
+                "Default: Local Folder or Music/Element (Tap to choose custom folder)"
             } else {
                 "Custom Folder: $downloadFolderUri"
             },
@@ -1521,7 +1549,7 @@ fun SettingsScreen(
                     OpenTuneNavRow(
                         title = "Set Download Folder Path",
                         summary = if (downloadFolderUri.isNullOrBlank()) {
-                            "Default: Local Folder or Music/myplayer"
+                            "Default: Local Folder or Music/Element"
                         } else {
                             "Custom Folder: $downloadFolderUri"
                         },
@@ -1532,11 +1560,11 @@ fun SettingsScreen(
                         OpenTuneRowDivider()
                         OpenTuneNavRow(
                             title = "Reset Download Folder to Default",
-                            summary = "Save MP3 / M4A files to configured Local Folder or Music/myplayer",
+                            summary = "Save MP3 / M4A files to configured Local Folder or Music/Element",
                             icon = Icons.Filled.Restore,
                             onClick = {
                                 viewModel.setDownloadFolder(null)
-                                showDialogText = "Download folder reset to default (Local Folder or Music/myplayer)."
+                                showDialogText = "Download folder reset to default (Local Folder or Music/Element)."
                             }
                         )
                     }
@@ -1554,7 +1582,7 @@ fun SettingsScreen(
                     title = "Export backup",
                     summary = "Save likes, playlists, history and settings to a JSON file",
                     icon = Icons.Filled.Backup,
-                    onClick = { backupLauncher.launch("myplayer_backup.json") }
+                    onClick = { backupLauncher.launch("element_backup.json") }
                 )
             }
         ),
